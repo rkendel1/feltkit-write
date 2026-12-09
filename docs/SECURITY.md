@@ -18,6 +18,8 @@ no automatic submission, separation of page content and extension UI, explicit o
 | Edits that do not land are not compounded | A misapplying editor fixture: one failed edit, zero further edits, the person is told (tested). |
 | Stored data holds no writing | "Ignore everywhere" stores a rule fingerprint (`rule:word`), and the test asserts the sentence is not in settings. The profile contains preferences only. |
 | No model code without AI | With AI off the host's provider is `null`: the WebLLM module was never imported (tested). |
+| No remotely hosted code | `inspect-package.ts` on the release package: CSP has no remote script source, there are no literal remote imports, and every WASM file matches `model-libs.lock.json` by SHA-256. Runtime (`ai-runtime.ts`, Chromium NetLog of every context, behind a proxy allowing only Hugging Face): the only hosts contacted for the model were `huggingface.co` and `us.aws.cdn.hf.co`, fetching JSON and `.bin` files (weights and config). No `.js`/`.wasm`/`.mjs` was fetched remotely, and `raw.githubusercontent.com` was never contacted. Chromium's own `accounts.google.com` attempts were refused and also occur without the extension. |
+| Offline after caching | Same run, relaunched behind a proxy that refuses every connection: the cached model loaded in 2.2 s and deterministic checks worked. |
 
 ## Design controls (reviewed in code, not separately tested)
 
@@ -31,8 +33,24 @@ no automatic submission, separation of page content and extension UI, explicit o
   there is no `innerHTML` anywhere in the content script. The overlay never covers or replaces page
   elements.
 - **CSP** for extension pages: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`. `wasm-unsafe-eval`
-  is required by WebLLM's WASM runtime. The build fails on inline scripts, inline event handlers, remote
+  is required to compile WebAssembly at all (WebLLM's tokenizer, grammar engine and model libraries). The build fails on inline scripts, inline event handlers, remote
   script URLs, remote `import()` and static `node:` imports.
+- **Executable code inventory** (release package, from `inspect-package.ts` and a review of each loading site):
+  - JavaScript: the extension's own bundles. Dynamic `import()` targets are local chunks only (`chunks/lib-*.js`,
+    `chunks/webllm-*.js`).
+  - Workers: `webllm-worker.js`, loaded via `chrome.runtime.getURL`. `@feltdb/webllm` also contains a default
+    `new Worker("./worker.js")` fallback that the host never uses (it always passes its own worker). That file
+    is not in the package, so the fallback could not load remote code anyway.
+  - WebAssembly:
+    - two modules embedded as base64 in the WebLLM chunk (tokenizer and grammar runtime);
+    - the packaged model libraries `models/*.wasm`, each pinned by SHA-256 in `apps/extension/model-libs.lock.json`
+      and checked at build time.
+  - The FeltDB WASM loader that `@feltdb/core` imports dynamically is replaced by a stub that throws.
+  - Without `--dev-remote-model-libs` (which is not a release build), the host refuses any model whose library is
+    not packaged.
+  - Static references to `huggingface.co` (the WebLLM model catalog) and one to `raw.githubusercontent.com`
+    (WebLLM's default library prefix) remain in the bundle as strings. The host overrides every model's
+    library URL. The runtime capture confirms neither reference leads to a code download.
 - **Network**: the host fetches only its own packaged files (`chrome.runtime.getURL`). Model weights are
   downloaded from huggingface.co only after the person clicks Download and confirms a dialog that names
   the size and host. No remote inference provider exists; the registry refuses remote providers unless
@@ -48,7 +66,7 @@ no automatic submission, separation of page content and extension UI, explicit o
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | High (store blocker) | WebLLM loads model libraries (WASM) from `raw.githubusercontent.com` at run time. Chrome Web Store policy forbids remotely hosted code. | Build supports `--vendor-model-libs` (download, SHA-256 lock, rewrite to packaged URLs). The checked-in release build does **not** vendor yet. Must be done before any store submission. |
+| 1 | High (fixed) | WebLLM loaded model libraries (WASM) from `raw.githubusercontent.com` (a mutable `main` branch) at run time. | Fixed: libraries are packaged and SHA-256-pinned; unpackaged models are refused. Verified statically (package inspection) and at run time (NetLog). |
 | 2 | Medium (fixed) | Settings runs in a tab, so a `!sender.tab` check refused the Settings page; a looser fix could have let tabs claim extension identity. | Fixed: origin + URL check. Tested. |
 | 3 | Medium (fixed) | Edits applied through `execCommand` are invisible to editors that read `beforeinput` (Slate): the editor reverted fixes and lost later typing. Lexical applied edits at a stale caret (text corruption). | Fixed and verified on the live sites; verification after every edit added. |
 | 4 | Low | `@feltdb/webllm` `shutdown()` during `initialize()` is a no-op, leaking the late engine. | Worked around in `WebLLMInferenceProvider`; should be fixed upstream. |
@@ -57,4 +75,29 @@ no automatic submission, separation of page content and extension UI, explicit o
 | 7 | Info | `"scripting"` + `"activeTab"` permissions are used only for injecting into an already-open tab when the person enables a site from the popup. | Kept; required for that flow. |
 | 8 | Info | Model weights in browser cache are readable by anyone with access to the browser profile, like any site data. They contain no user content. | Documented. |
 
-Not done: a third-party review, fuzzing of the message handlers, and a review of the ~6 MB WebLLM bundle.
+| 9 | Medium (fixed) | A cancelled or timed-out generation kept the caller and the serialized queue waiting until WebLLM finished its current step. On a software GPU that is minutes, and every later request failed. | Fixed: the caller is released at once, status stays "generating" until the engine stops, and new requests fail fast with a "busy" reason. Unit-tested with an engine whose step ignores interrupts. |
+| 10 | Low | Engine errors surfaced as an opaque "The writing engine failed." | Fixed: a safe reason and the engine's technical message (truncated, never user text) are in the error details. |
+| 11 | Low (upstream) | WebLLM 0.2.89 `engine.unload()` can throw "Tokenizer instance already deleted" (double dispose). | The host bounds shutdown to 2 s, catches errors and terminates the worker. Reported here; not fixed upstream. |
+
+## Chrome Web Store readiness (checked against the published policies, 2026-12-09)
+
+Sources: developer.chrome.com pages on MV3 requirements, remotely hosted code, program policies, publishing,
+the user data FAQ and use of permissions.
+
+| Requirement | Status |
+|---|---|
+| No remotely hosted code ("JavaScript and WASM"; data such as JSON is not code) | **Met** by the package and the runtime evidence above. |
+| External resources "must not contain any logic" | **Open question.** Model weights are data (tensors), but a reviewer could see them differently. Raise it with the Web Store team before submitting. |
+| Package ≤ 2 GB | Met (about 49 MB with seven model libraries). |
+| Narrowest permissions; optional permissions also count | Met in design: no host permissions at install, site access is optional and per site. `scripting` and `activeTab` need written justification. |
+| Privacy policy (required even when data stays on the device) | **Missing.** No privacy policy exists yet. |
+| Prominent in-product disclosure of data handling, before collection | Partial. Settings explain local processing and the model download dialog names the host and size. This has not been reviewed against the policy wording. |
+| Limited Use statement on the developer's website | **Missing.** |
+| Single purpose | Plausible ("check and improve writing in text fields"). This needs a reviewer's judgment. |
+| No obfuscation (minification allowed) | Met. The release bundles are minified but not obfuscated, and legal comments are kept. |
+
+**Verdict: not ready for submission.** It needs a privacy policy, a Limited Use statement, permission
+justifications and an answer on model weights. Nothing here claims store compliance.
+
+Not done: a third-party review, fuzzing of the message handlers, and a line-by-line review of the ~6 MB WebLLM
+bundle. The inspection above is a static scan plus a runtime capture, not an audit.

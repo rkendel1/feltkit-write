@@ -92,6 +92,22 @@ negations, URLs) warns when a rewrite may have changed meaning.
 `ProviderRegistry` holds providers, enforces the local/remote policy (`allowRemote` is off and no remote
 provider exists) and unloads the previous provider on switch.
 
+Generation is streamed. Each result reports time to first token, chunk count and decode rate, so the numbers in
+RESULTS.md come from the product's own path. Generations are serialized because the engine is not reentrant.
+Cancellation and timeouts behave as follows:
+
+- The caller is released immediately.
+- The engine is asked to interrupt. WebLLM can stop only between steps, and on a slow GPU a single prefill step
+  can take minutes.
+- Until the engine actually stops, status stays `generating`, and new requests fail at once with `BUSY`
+  ("still stopping a cancelled request") instead of waiting invisibly in the queue.
+- `unload()` always works: it terminates the worker if the engine does not shut down within 2 s.
+
+**Code vs data.** Model libraries (the compiled WebGPU kernels, WebAssembly) are code. They are part of the
+extension package and pinned by SHA-256 in `apps/extension/model-libs.lock.json`. The host rewrites every
+catalog entry's `model_lib` to the packaged file and refuses models that have none. Weights and model
+configuration are data, downloaded from Hugging Face only after the person confirms.
+
 ### AppPort capabilities (capability)
 
 | Capability | Effect | Permission |

@@ -39,7 +39,10 @@ const proxy = await filteringProxy((h) => h === "huggingface.co" || h.endsWith("
 const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true, args: ["--enable-unsafe-webgpu", ...proxyArgs(proxy.url)] });
 const page = await context.newPage();
 const consoleLines: string[] = [];
-page.on("console", (m) => consoleLines.push(`${m.type()}: ${m.text()}`.slice(0, 300)));
+page.on("console", (m) => {
+  if (/^(RUN|LOADED) /.test(m.text())) console.error(m.text());
+  else consoleLines.push(`${m.type()}: ${m.text()}`.slice(0, 300));
+});
 page.on("pageerror", (e) => consoleLines.push(`pageerror: ${e.message}`.slice(0, 300)));
 await page.goto(`${server.origin}/webllm/build/index.html`);
 await page.waitForFunction(() => document.title === "ready");
@@ -103,12 +106,23 @@ const result = await page.evaluate(
     }
 
     const tiny = [{ role: "user", content: "Say hello in five words." }];
-    const runs = [];
-    runs.push(await run("A tiny prompt, first use", tiny, 8));
-    runs.push(await run("B tiny prompt, warm", tiny, 8));
-    runs.push(await run("C rewrite-sized prompt", [{ role: "system", content: system }, { role: "user", content: long }], 16));
-    await engine.unload();
-    return { adapter: info, loadMs, progress: progress.filter((_, i, a) => i === 0 || i === a.length - 1 || i % 10 === 0), runs };
+    const runs: unknown[] = [];
+    const record = (r: any) => {
+      runs.push(r);
+      console.log(`RUN ${JSON.stringify(r)}`);
+    };
+    console.log(`LOADED ${loadMs}`);
+    record(await run("A tiny prompt, first use", tiny, 8));
+    record(await run("B tiny prompt, warm", tiny, 8));
+    record(await run("C rewrite-sized prompt", [{ role: "system", content: system }, { role: "user", content: long }], 16));
+    let unloadError: string | null = null;
+    try {
+      await engine.unload();
+    } catch (e) {
+      // Recorded, not hidden: WebLLM 0.2.89 can throw "Tokenizer instance already deleted" here.
+      unloadError = String((e as Error)?.message ?? e).slice(0, 200);
+    }
+    return { adapter: info, loadMs, unloadError, progress: progress.filter((_, i, a) => i === 0 || i === a.length - 1 || i % 10 === 0), runs };
   },
   [MODEL, lib, SYSTEM, LONG, BUDGET_MS] as const,
 );
