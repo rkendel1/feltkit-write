@@ -1,40 +1,36 @@
 {
   "name": "feltkit-write",
   "private": true,
-  "version": "0.1.0",
-  "description": "Local-first, browser-native writing assistant built on FeltKit and AppPort.",
+  "version": "0.2.0",
+  "description": "Local-first writing assistant: a FeltKit application. Deterministic checks always; a model only when you configure one.",
   "type": "module",
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test --test-reporter=spec \"packages/*/test/*.test.ts\"",
-    "build": "npm run build -w @feltkit-write/extension",
-    "test:browser": "node --test --test-concurrency=1 --test-reporter=spec \"tests/browser/*.test.ts\"",
-    "bench": "node tests/browser/bench.ts",
-    "inspect": "node apps/extension/scripts/inspect-package.ts apps/extension/dist",
-    "matrix": "node tests/browser/editors.ts --out test-results",
-    "quality": "node packages/engine/test/quality.ts all"
+    "dev": "feltkit dev",
+    "build": "feltkit build",
+    "start": "feltkit start",
+    "test": "feltkit test",
+    "inspect": "feltkit inspect",
+    "typecheck": "tsc --noEmit",
+    "quality": "node tests/engine/quality.ts all",
+    "extension": "feltkit target:browser-extension --surface sidepanel"
+  },
+  "dependencies": {
+    "@feltdb/feltkit": "^0.6.1",
+    "dictionary-en": "4.0.0",
+    "nspell": "2.1.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/chrome": "0.3.10",
-    "@types/node": "^24.0.0",
+    "@types/node": "26.6.6",
     "@types/nspell": "^2.1.6",
-    "ckeditor5": "49.2.1",
-    "esbuild": "0.28.2",
-    "playwright": "1.63.0",
-    "prosemirror-example-setup": "1.2.4",
-    "prosemirror-model": "1.25.13",
-    "prosemirror-schema-basic": "1.2.5",
-    "prosemirror-state": "1.4.4",
-    "prosemirror-view": "1.44.3",
-    "quill": "2.0.3",
-    "tinymce": "8.11.1",
-    "typescript": "7.0.2"
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
   }
 }

@@ -1,9 +1,0 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Email compose fixture</title>
-<style>body{font:14px/1.5 Arial,sans-serif;padding:24px} .body{width:640px;min-height:200px;border:1px solid #ccc;padding:10px}</style></head>
-<body>
-<!-- Shaped like web mail composers: recipients and subject are inputs; the body is a contenteditable textbox with div lines. -->
-<input id="to" type="text" placeholder="To"> <input id="subject" type="text" placeholder="Subject">
-<div id="body" class="body" contenteditable="true" role="textbox" aria-multiline="true"><div>Hi Sam,</div><div><br></div><div>Thanks for the update <span contenteditable="false" class="chip">@Dana</span> and i will recieve the files tomorow.</div><div><br></div><div>Best,</div><div>Ada</div></div>
-<button id="send" type="button">Send</button>
-<script>document.getElementById('send').onclick=()=>{document.title='SENT'}</script>
-</body></html>

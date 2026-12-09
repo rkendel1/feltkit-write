@@ -1,8 +1,0 @@
-{
-  "name": "@feltkit-write/profile",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "description": "Portable, user-owned writing profile: stated preferences kept apart from model-proposed ones.",
-  "exports": { ".": "./src/index.ts" }
-}

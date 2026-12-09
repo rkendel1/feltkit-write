@@ -1,90 +1,56 @@
 # FeltKit Write
 
-A local-first writing assistant for the browser. It checks spelling, grammar, punctuation, clarity,
-redundancy, conciseness and tone in text fields as you type, and proposes fixes that you accept or dismiss.
-Everything runs on your device. An optional local model (WebLLM, on WebGPU) adds rewriting for tone and
-voice; without it, every check and two rewrite goals (fix grammar, make concise) still work.
+A local-first writing assistant, built as a **FeltKit application**. It checks spelling, grammar, punctuation,
+clarity, redundancy, conciseness and tone, and proposes fixes that you accept or dismiss. The checks are
+deterministic rules and a Hunspell dictionary. A model is used only for tone and voice rewrites, and only when
+you turn AI on and an admin has configured a model (a local Ollama or llama.cpp server keeps text on your machine).
 
-**Status: working vertical slice, not production-ready.** See [docs/RESULTS.md](docs/RESULTS.md) for
-what is verified and what blocks a release.
+**Status: working application, not production-ready.** What is verified, and what is not, is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#evidence).
 
-## Layout
+## Run it
 
-| Path | What |
-|---|---|
-| `packages/engine` | Deterministic writing engine, tone analysis, rewrite contracts. No model, no network. |
-| `packages/profile` | Portable, user-owned writing profile (versioned JSON). |
-| `packages/inference` | Provider-independent inference contract, device assessment, WebLLM provider. |
-| `packages/capability` | AppPort capabilities (`writing.check`, `.correct`, `.rewrite`, `.tone.adjust`, `.analyze`, `.status`) with permissions and audit. |
-| `apps/extension` | Chromium MV3 extension: in-page assistant, settings, model management. |
-| `tests/browser` | Playwright tests and benchmarks against real Chromium. |
-| `docs/` | [Install](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [Security](docs/SECURITY.md) · [Quality](docs/QUALITY.md) · [Results](docs/RESULTS.md) |
-
-## Build and run
-
-Requires Node ≥ 24 (TypeScript is run directly through Node's type stripping).
+Requires Node ≥ 26 (FeltKit's requirement).
 
 ```bash
 npm install
 ```
 
 ```bash
-npm run build
+npx feltkit dev
 ```
 
-Load `apps/extension/dist` as an unpacked extension (`chrome://extensions`, Developer mode). The extension
-asks for no site access at install: open a page, click the toolbar icon and enable FeltKit Write for that
-site.
+Open http://localhost:3000. In development you are signed in as a dev user. Paste text and the suggestions appear.
 
-Every build packages the model libraries (WebAssembly) inside the extension and checks each against the
-SHA-256 in `apps/extension/model-libs.lock.json`. A library whose hash differs fails the build. The extension
-never downloads executable code; only model weights (data) are downloaded, from Hugging Face, after you click
-Download. To inspect the built package (files, hashes, executable code, referenced hosts):
+| Command | What |
+|---|---|
+| `npx feltkit dev` | App, functions, AppPort, Studio (Dashboard) and FeltDB, with reload |
+| `npx feltkit build` | Backend bundle, schema contract, frontend (`dist/client`) |
+| `npx feltkit start` | Run the build |
+| `npx feltkit test` | App tests (`tests/writing.test.ts`) and engine tests (`tests/engine`), each test app on its own FeltDB |
+| `npx feltkit inspect` | The FeltDB state: collections, functions, capabilities |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run quality` | Detection and false-positive rates on the labelled corpus ([docs/QUALITY.md](docs/QUALITY.md)) |
+| `npm run extension` | `feltkit target:browser-extension`: the app as a Chrome side panel ([docs/INSTALL.md](docs/INSTALL.md)) |
+
+### AI rewrites (optional)
 
 ```bash
-npm run inspect
+npx feltkit model set --provider ollama --model llama3.2 --endpoint http://localhost:11434/v1
 ```
 
-Adding a model to the catalog needs its library pinned once, after review:
+Or choose a model in Studio → Models. Then turn on "Use a model for rewrites" in the app's Settings.
 
-```bash
-node apps/extension/scripts/build.ts --update-lock
-```
+## Layout
 
-See [docs/INSTALL.md](docs/INSTALL.md) for installing, enabling sites and the optional local model.
-
-## Test
-
-```bash
-npm run typecheck
-```
-
-```bash
-npm test
-```
-
-```bash
-npm run test:browser
-```
-
-```bash
-npm run bench
-```
-
-```bash
-npm run quality
-```
-
-```bash
-npm run matrix
-```
-
-`npm run quality` scores the labeled writing corpus ([docs/QUALITY.md](docs/QUALITY.md)). `npm run matrix`
-runs the real-editor compatibility probe and writes `test-results/editors-matrix.md`.
-
-Opt-in, these download a model of 200–270 MB:
-- `node tests/browser/ai-runtime.ts [modelId]` runs local AI through the release package and records network
-  evidence (online, then offline).
-- `node tests/browser/webllm-micro.ts [modelId]` times WebLLM directly (cold vs warm, prefill).
-
-Browser tests use Playwright's Chromium (`playwright` is a pinned dev dependency).
+| Path | What |
+|---|---|
+| `feltkit/app.ts` | The application: roles, auth, dev users, Intelligence service, the `profiles` collection |
+| `feltkit/writing.ts` | Capabilities `writing.check`, `writing.correct`, `writing.analyze`, `writing.rewrite` (queries over the rules); actions `rewriteWithModel` and `aiStatus` (`ctx.model`) |
+| `feltkit/profile.ts` | Capabilities `profile.get`, `profile.update`, `dictionary.add`: each person's preferences in FeltDB |
+| `feltkit/schemas.ts` | Output contracts AppPort publishes and enforces |
+| `shared/engine` | The rules engine: spelling (nspell, vocabulary packs, confusables), grammar, punctuation, style, tone, rewrite prompts and meaning check. No model, no network |
+| `shared/profile.ts` | The preference shape and defaults the rules read |
+| `src/` | React frontend on `@feltdb/feltkit/react` |
+| `tests/` | `feltkit test` suites and the labelled corpus |
+| `extension/identity.json` | The stable extension ID FeltKit generated (committed, as FeltKit asks) |
