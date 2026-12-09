@@ -9,13 +9,15 @@ import { after, before, test } from "node:test";
 import { buildEditors, buildExtension, launch, serveFixtures, type FixtureServer, type Launched } from "./harness.ts";
 import { ITEMS, probe, TARGETS, type ProbeResult } from "./editors.ts";
 
-/** Expected status per editor, from the last full run. */
+/** Expected status per editor, from the full run recorded in docs/COMPATIBILITY.md. */
 export const EXPECTED: Record<string, ProbeResult["status"]> = {
   quill: "Supported",
   ckeditor5: "Supported",
   prosemirror: "Supported",
-  "tinymce-inline": "Supported",
-  "tinymce-iframe": "Supported",
+  // TinyMCE never records the fix in its undo history: one Ctrl+Z also removes the typing before it. Fixing that
+  // needs TinyMCE-specific code (its undoManager), which the extension deliberately does not carry.
+  "tinymce-inline": "Partially supported",
+  "tinymce-iframe": "Partially supported",
   "iframe-textarea": "Supported",
   "srcdoc-textarea": "Supported",
 };

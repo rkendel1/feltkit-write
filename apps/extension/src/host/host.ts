@@ -3,6 +3,7 @@
  * local model. Content scripts, the options page and the popup reach it only through AppPort envelopes over
  * extension messaging. It holds no settings of its own: the service worker sends them.
  */
+import { pageOrigin } from "../shared/sender.ts";
 import { defineCapability, type AnyCapability } from "@appport/core";
 import { createServer, type Identity } from "@appport/server";
 import { AppPortError } from "@appport/protocol";
@@ -247,8 +248,8 @@ function identityFor(sender: chrome.runtime.MessageSender): Identity | null {
   const ours = sender.origin === new URL(chrome.runtime.getURL("")).origin;
   if (ours && url.startsWith(chrome.runtime.getURL("options.html"))) return session("extension:settings", [...BASE, ...ai, ADMIN]);
   if (ours && url.startsWith(chrome.runtime.getURL("popup.html"))) return session("extension:popup", [WRITING_PERMISSIONS.check, WRITING_PERMISSIONS.analyze]);
-  if (sender.tab && /^https?:/.test(url)) {
-    const origin = sender.origin ?? new URL(url).origin;
+  const origin = pageOrigin(sender);
+  if (origin) {
     const allowed = settings.enabled && !settings.pausedSites.includes(origin);
     return session(`page:${origin}`, allowed ? [...BASE, ...ai] : []);
   }

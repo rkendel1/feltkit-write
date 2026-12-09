@@ -54,7 +54,11 @@ export interface ModelDescriptor {
   contextWindow?: number;
   /** What it is good for, honestly. */
   notes: string;
+  /** Which profile it serves (see selectModel): lightweight, balanced or quality. */
+  profile: ModelProfile;
 }
+
+export type ModelProfile = "lightweight" | "balanced" | "quality";
 
 export interface GenerateOptions {
   signal?: AbortSignal;

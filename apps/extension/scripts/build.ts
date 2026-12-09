@@ -156,7 +156,7 @@ const manifest = {
   name: "FeltKit Write",
   version: VERSION,
   description: "Local-first writing assistant: spelling, grammar, clarity and tone, checked in your browser. Optional on-device AI.",
-  minimum_chrome_version: "116",
+  minimum_chrome_version: "119", // scripting.registerContentScripts matchOriginAsFallback
   permissions: ["storage", "offscreen", "scripting", "contextMenus", "activeTab"],
   // No site access at install: the person grants sites one at a time (or all, explicitly).
   optional_host_permissions: ["https://*/*", "http://*/*"],

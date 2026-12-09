@@ -5,7 +5,7 @@ import { asTextGenerator, assessDevice, compatibility, InferenceError, ProviderR
 import { WEBLLM_CATALOG, WebLLMInferenceProvider, type ModelCache } from "../src/webllm.ts";
 
 // A fake MLC engine: the only seam is @feltdb/webllm's documented `engineFactory` test hook.
-function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; failLoad?: boolean; stuckFirstMs?: number } = {}) {
+function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; failLoad?: boolean; stuckFirstMs?: number; loseDevice?: boolean } = {}) {
   const log: string[] = [];
   let interrupted = false;
   const factory = async ({ model, onProgress }: { model: string; onProgress: (p: { progress: number; text: string }) => void }) => {
@@ -27,6 +27,7 @@ function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; f
             async function* chunks() {
               // A first step that ignores interrupts (on a software GPU, prefill can take minutes).
               if (opts.stuckFirstMs) await new Promise((r) => setTimeout(r, opts.stuckFirstMs));
+              if (opts.loseDevice) throw new Error("Failed to execute 'mapAsync' on 'GPUBuffer': A valid external Instance reference no longer exists.");
               for (const w of words) {
                 const end = Date.now() + perToken;
                 while (Date.now() < end && !interrupted) await new Promise((r) => setTimeout(r, 5));
@@ -85,19 +86,26 @@ test("device assessment: no WebGPU, no adapter, software adapter, capable GPU", 
   assert.equal(hi.adapter!.shaderF16, true);
 });
 
-test("model selection is deterministic, respects shader-f16, storage and tier", async () => {
+test("model selection is deterministic, by profile, respects shader-f16, storage and tier", async () => {
   const hi = await assessDevice(gpu());
-  assert.equal(selectModel(WEBLLM_CATALOG, hi)!.id, "Qwen2.5-1.5B-Instruct-q4f16_1-MLC");
-  assert.equal(selectModel(WEBLLM_CATALOG, hi, "smallest")!.id, "SmolLM2-360M-Instruct-q4f16_1-MLC");
+  assert.equal(selectModel(WEBLLM_CATALOG, hi)!.id, "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", "balanced by default");
+  assert.equal(selectModel(WEBLLM_CATALOG, hi, "quality")!.id, "Qwen2.5-1.5B-Instruct-q4f16_1-MLC");
+  // Lightweight is the fewest weight bytes per token, not the fewest parameters: 360M q4 (200 MB) beats 135M f32 (269 MB).
+  assert.equal(selectModel(WEBLLM_CATALOG, hi, "lightweight")!.id, "SmolLM2-360M-Instruct-q4f16_1-MLC");
   const noF16 = await assessDevice(gpu({ f16: false }));
   assert.ok(!selectModel(WEBLLM_CATALOG, noF16)!.requiresShaderF16);
+  assert.equal(selectModel(WEBLLM_CATALOG, noF16, "lightweight")!.id, "SmolLM2-360M-Instruct-q4f32_1-MLC");
+  const standard = await assessDevice({ ...gpu(), deviceMemory: 6 });
+  assert.equal(selectModel(WEBLLM_CATALOG, standard, "quality")!.profile, "balanced", "quality needs a high-tier device");
+  // Measured: no model produces output on a software adapter, so none is recommended.
   const sw = await assessDevice(gpu({ arch: "swiftshader", f16: false }));
-  assert.equal(selectModel(WEBLLM_CATALOG, sw)!.id, "SmolLM2-360M-Instruct-q4f32_1-MLC");
+  assert.equal(selectModel(WEBLLM_CATALOG, sw), null);
   assert.equal(selectModel(WEBLLM_CATALOG, await assessDevice({})), null);
   const tiny: DeviceAssessment = { ...hi, storage: { quotaMB: 100, usageMB: 0 } };
   assert.equal(selectModel(WEBLLM_CATALOG, tiny), null);
   const f16Only = WEBLLM_CATALOG.find((m) => m.id === "SmolLM2-360M-Instruct-q4f16_1-MLC")!;
   assert.deepEqual(compatibility(f16Only, noF16).reasons, ["Needs shader-f16, which this GPU lacks."]);
+  assert.ok(WEBLLM_CATALOG.every((m) => ["lightweight", "balanced", "quality"].includes(m.profile)));
 });
 
 test("load refuses without WebGPU and reports unsupported, with no engine created", async () => {
@@ -266,4 +274,14 @@ test("a cancelled generation the engine cannot stop at once releases the caller,
   const ok = await p.generate([{ role: "user", content: "z" }]);
   assert.ok(ok.text.length > 0);
   await p.unload();
+});
+
+test("a lost GPU device unloads the model and reports an error state, instead of staying 'ready'", async () => {
+  const { factory } = fakeEngine({ loseDevice: true });
+  const p = new WebLLMInferenceProvider({ engineFactory: factory, cache: memCache(), assess: async () => ({ webgpu: true, tier: "software", reasons: [] }) as unknown as DeviceAssessment });
+  await p.load(WEBLLM_CATALOG[0]!.id);
+  await assert.rejects(p.generate([{ role: "user", content: "x" }]), (e: InferenceError) => e.code === "GENERATION_FAILED" && /GPU device lost/.test(e.message));
+  assert.equal(p.status().state, "error");
+  assert.match(p.status().error ?? "", /GPU stopped responding/);
+  await assert.rejects(p.generate([{ role: "user", content: "y" }]), (e: InferenceError) => e.code === "NOT_LOADED");
 });

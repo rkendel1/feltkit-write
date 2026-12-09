@@ -200,9 +200,21 @@ export async function probe(l: Launched, server: FixtureServer, t: EditorTarget)
     await page.keyboard.press("Control+z");
     await page.waitForTimeout(300);
     const s7 = await checkModel("after undo");
-    set("undo", s7.model === norm(base), s7.model === norm(base) ? "editor undo reverted the fix" : `after undo: ${JSON.stringify(s7.model)}`);
+    set("undo", s7.model === norm(base), s7.model === norm(base) ? "editor undo reverted the fix" : `one undo gave ${JSON.stringify(s7.model)} instead of the text before the fix`);
+    if (s7.model !== norm(base) && s7.model !== norm(afterOne)) {
+      // Undo went further than the fix (or elsewhere). Does redo restore the document? Record it and carry on.
+      await page.keyboard.press("Control+y");
+      await page.waitForTimeout(300);
+      const redo = await checkModel("after redo");
+      if (redo.model !== norm(afterOne)) {
+        await page.keyboard.press("Control+Shift+z");
+        await page.waitForTimeout(300);
+      }
+      const back = await checkModel("after redo");
+      items.undo.detail += back.model === norm(afterOne) ? "; redo restored the document" : `; redo gave ${JSON.stringify(back.model)}`;
+    }
     // Put the document back into the "one fix applied" state the remaining steps expect, by the same path.
-    if (s7.model === norm(base)) {
+    if ((await texts(frame, page, t.selector)).model === norm(base)) {
       const r2 = await until(() => wordRect(frame, t.selector, "recieve"), (v) => v !== null);
       await until(() => underlinesIn(frame), (v) => v.length >= 3);
       await page.mouse.click(dx + (r2!.left + r2!.right) / 2, dy + r2!.bottom - 4);
@@ -237,7 +249,7 @@ export async function probe(l: Launched, server: FixtureServer, t: EditorTarget)
     // 6 selection: a word the person selected stays selected through a fix elsewhere.
     if (isTextarea) await page.keyboard.press("Enter");
     else await page.keyboard.press("Enter");
-    await page.keyboard.type("Plese review the plan.", { delay: 15 });
+    await page.keyboard.type("Plaese review the plan.", { delay: 15 });
     await until(() => underlinesIn(frame), (v) => v.length >= 1);
     const rv = (await wordRect(frame, t.selector, "review"))!;
     await page.mouse.dblclick(dx + (rv.left + rv.right) / 2, dy + (rv.top + rv.bottom) / 2);
@@ -263,6 +275,7 @@ export async function probe(l: Launched, server: FixtureServer, t: EditorTarget)
     set("no corruption", s10.matches, s10.matches ? "final document exactly as expected" : `final model ${JSON.stringify(s10.model)} expected ${JSON.stringify(norm(finalText))}`);
   } catch (e) {
     log.push(`stopped: ${(e as Error).message.split("\n")[0]}`);
+    if (process.env.PROBE_SHOTS) await page.screenshot({ path: join(process.env.PROBE_SHOTS, `${t.id}.png`) }).catch(() => undefined);
   } finally {
     await page.close();
   }

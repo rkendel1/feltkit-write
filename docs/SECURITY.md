@@ -79,6 +79,8 @@ no automatic submission, separation of page content and extension UI, explicit o
 | 10 | Low | Engine errors surfaced as an opaque "The writing engine failed." | Fixed: a safe reason and the engine's technical message (truncated, never user text) are in the error details. |
 | 11 | Low (upstream) | WebLLM 0.2.89 `engine.unload()` can throw "Tokenizer instance already deleted" (double dispose). | The host bounds shutdown to 2 s, catches errors and terminates the worker. Reported here; not fixed upstream. |
 
+| 12 | Medium (design change, reviewed) | Frame support: the content script now runs in all frames of granted origins and in about:blank/srcdoc frames they create. | Identity comes only from the browser (`sender.origin`, `shared/sender.ts`). An about:blank/srcdoc frame speaks for the origin that created it; opaque-origin frames (data:, blob:, sandboxed) are refused. A cross-origin frame gets the script only if its own origin was granted. Host and service worker share one rule. Tested with same-origin and srcdoc frames and TinyMCE classic; a hostile cross-origin frame was not tested. |
+
 ## Chrome Web Store readiness (checked against the published policies, 2026-12-09)
 
 Sources: developer.chrome.com pages on MV3 requirements, remotely hosted code, program policies, publishing,

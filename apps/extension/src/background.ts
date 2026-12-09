@@ -3,6 +3,7 @@
  * contexts), the host document's lifecycle, which sites the content script runs on, and the context menu.
  * It never sees writing: text goes from the content script to the host.
  */
+import { pageOrigin } from "./shared/sender.ts";
 import { acceptWord, createProfile, validateProfile, type WritingProfile } from "@feltkit-write/profile";
 import { isMessage, type Message, type SiteState } from "./shared/messages.ts";
 import { normalizeSettings, originPattern, STORAGE_KEYS, type Settings } from "./shared/settings.ts";
@@ -62,7 +63,9 @@ async function syncContentScripts(): Promise<string[]> {
     if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
     return [];
   }
-  const script = { id: CONTENT_SCRIPT_ID, matches: origins, js: ["content.js"], runAt: "document_idle" as const, allFrames: false, persistAcrossSessions: true };
+  // All frames of granted origins, plus about:blank/srcdoc frames those origins create (editors such as TinyMCE
+  // render into one). Frames from other origins still get nothing: each frame is matched against the grants.
+  const script = { id: CONTENT_SCRIPT_ID, matches: origins, js: ["content.js"], runAt: "document_idle" as const, allFrames: true, matchOriginAsFallback: true, persistAcrossSessions: true };
   if (existing.length) await chrome.scripting.updateContentScripts([script]);
   else await chrome.scripting.registerContentScripts([script]);
   return origins;
@@ -103,7 +106,7 @@ chrome.runtime.onStartup.addListener(() => void syncContentScripts());
 // Our own pages are recognized by origin and URL, which a web page or content script cannot claim.
 const isExtensionPage = (sender: chrome.runtime.MessageSender, page: string) =>
   sender.origin === new URL(chrome.runtime.getURL("")).origin && (sender.url ?? "").startsWith(chrome.runtime.getURL(page));
-const isOurPageScript = (sender: chrome.runtime.MessageSender) => Boolean(sender.tab) && /^https?:/.test(sender.url ?? "");
+const isOurPageScript = (sender: chrome.runtime.MessageSender) => pageOrigin(sender) !== null;
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   if (!isMessage(message) || sender.id !== chrome.runtime.id) return false;

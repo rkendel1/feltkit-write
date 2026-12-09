@@ -7,14 +7,17 @@ import { abortError, InferenceError, type CacheInfo, type ChatMessage, type Devi
  * The models FeltKit Write offers. Download sizes were measured from each model's published
  * `ndarray-cache.json` (weights) plus its compiled WebGPU library, on 2026-12-09. VRAM figures are WebLLM's.
  */
+/** Errors after which a WebGPU engine is unusable (observed with WebLLM on SwiftShader after ~9 minutes of work). */
+const DEVICE_LOST = /device (?:was |is )?lost|external Instance reference no longer exists|already been disposed|GPUDevice.*destroyed/i;
+
 export const WEBLLM_CATALOG: readonly ModelDescriptor[] = Object.freeze([
-  { id: "SmolLM2-135M-Instruct-q0f32-MLC", label: "SmolLM2 135M", provider: "webllm", parameters: "135M", quantization: "q0f32", vramRequiredMB: 719, downloadMB: 269, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest compute per token (unquantized f32). For short corrections on slow or software GPUs; not for rewriting." },
-  { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 360M (f16)", provider: "webllm", parameters: "360M", quantization: "q4f16_1", vramRequiredMB: 376, downloadMB: 200.5, requiresShaderF16: true, contextWindow: 4096, notes: "Smallest and fastest. Good for short fixes; weak at rewriting." },
-  { id: "SmolLM2-360M-Instruct-q4f32_1-MLC", label: "SmolLM2 360M", provider: "webllm", parameters: "360M", quantization: "q4f32_1", vramRequiredMB: 580, downloadMB: 200.5, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest model for GPUs without shader-f16. Weak at rewriting." },
-  { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 0.5B (f16)", provider: "webllm", parameters: "0.5B", quantization: "q4f16_1", vramRequiredMB: 945, downloadMB: 270.6, requiresShaderF16: true, contextWindow: 4096, notes: "Small; better instruction following than SmolLM2." },
-  { id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", label: "Qwen2.5 0.5B", provider: "webllm", parameters: "0.5B", quantization: "q4f32_1", vramRequiredMB: 1060, downloadMB: 270.6, requiresShaderF16: false, contextWindow: 4096, notes: "Small; better instruction following than SmolLM2." },
-  { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 1.5B (f16)", provider: "webllm", parameters: "1.5B", quantization: "q4f16_1", vramRequiredMB: 1630, downloadMB: 834.2, requiresShaderF16: true, contextWindow: 4096, notes: "Recommended for rewriting on capable GPUs." },
-  { id: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC", label: "Qwen2.5 1.5B", provider: "webllm", parameters: "1.5B", quantization: "q4f32_1", vramRequiredMB: 1889, downloadMB: 834.1, requiresShaderF16: false, contextWindow: 4096, notes: "Recommended for rewriting on capable GPUs without shader-f16." },
+  { id: "SmolLM2-135M-Instruct-q0f32-MLC", label: "SmolLM2 135M", provider: "webllm", parameters: "135M", quantization: "q0f32", vramRequiredMB: 719, downloadMB: 269, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest compute per token (unquantized f32). For short corrections on slow or software GPUs; not for rewriting.", profile: "lightweight" },
+  { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 360M (f16)", provider: "webllm", parameters: "360M", quantization: "q4f16_1", vramRequiredMB: 376, downloadMB: 200.5, requiresShaderF16: true, contextWindow: 4096, notes: "Smallest and fastest. Good for short fixes; weak at rewriting.", profile: "lightweight" },
+  { id: "SmolLM2-360M-Instruct-q4f32_1-MLC", label: "SmolLM2 360M", provider: "webllm", parameters: "360M", quantization: "q4f32_1", vramRequiredMB: 580, downloadMB: 200.5, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest model for GPUs without shader-f16. Weak at rewriting.", profile: "lightweight" },
+  { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 0.5B (f16)", provider: "webllm", parameters: "0.5B", quantization: "q4f16_1", vramRequiredMB: 945, downloadMB: 270.6, requiresShaderF16: true, contextWindow: 4096, notes: "Small; better instruction following than SmolLM2.", profile: "balanced" },
+  { id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", label: "Qwen2.5 0.5B", provider: "webllm", parameters: "0.5B", quantization: "q4f32_1", vramRequiredMB: 1060, downloadMB: 270.6, requiresShaderF16: false, contextWindow: 4096, notes: "Small; better instruction following than SmolLM2.", profile: "balanced" },
+  { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 1.5B (f16)", provider: "webllm", parameters: "1.5B", quantization: "q4f16_1", vramRequiredMB: 1630, downloadMB: 834.2, requiresShaderF16: true, contextWindow: 4096, notes: "Recommended for rewriting on capable GPUs.", profile: "quality" },
+  { id: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC", label: "Qwen2.5 1.5B", provider: "webllm", parameters: "1.5B", quantization: "q4f32_1", vramRequiredMB: 1889, downloadMB: 834.1, requiresShaderF16: false, contextWindow: 4096, notes: "Recommended for rewriting on capable GPUs without shader-f16.", profile: "quality" },
 ]);
 
 /** Cache operations, injectable so the provider is testable outside a browser. */
@@ -258,8 +261,16 @@ export class WebLLMInferenceProvider implements InferenceProvider {
           this.#draining = drain;
           throw abortError(signal.reason);
         }
+        const message = String((error as Error)?.message ?? error);
+        if (DEVICE_LOST.test(message) && this.#llm === llm) {
+          // The GPU device is gone (driver reset, watchdog, out of memory): the engine cannot recover. Free it and
+          // say so, instead of reporting "ready" and failing every later request.
+          await this.#teardown();
+          this.#set({ state: "error", modelId, error: "The GPU stopped responding and the model was unloaded. Load it again; if this repeats, this device is too slow or short of memory for local AI." });
+          throw new InferenceError("GENERATION_FAILED", `GPU device lost: ${message.slice(0, 160)}`, { cause: error });
+        }
         settle();
-        throw error instanceof InferenceError ? error : new InferenceError("GENERATION_FAILED", (error as Error).message, { cause: error });
+        throw error instanceof InferenceError ? error : new InferenceError("GENERATION_FAILED", message, { cause: error });
       } finally {
         if (onAbort) signal?.removeEventListener("abort", onAbort);
         aborted.catch(() => undefined);
