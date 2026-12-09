@@ -1,0 +1,19 @@
+{
+  "name": "@feltkit-write/capability",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Writing as an AppPort capability: writing.check, writing.correct, writing.rewrite, writing.analyze, writing.adjust_tone.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@appport/authorization": "1.4.0",
+    "@appport/client": "1.2.0",
+    "@appport/core": "1.14.0",
+    "@appport/protocol": "1.8.0",
+    "@appport/schema": "1.2.2",
+    "@appport/server": "1.5.1",
+    "@appport/transport-inprocess": "1.0.22",
+    "@feltkit-write/engine": "0.1.0",
+    "@feltkit-write/profile": "0.1.0"
+  }
+}

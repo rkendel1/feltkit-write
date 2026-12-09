@@ -41,13 +41,12 @@ export function createSpellingRule(options: SpellingRuleOptions): Rule {
   const spell = nspell(options.dictionary.aff, options.dictionary.dic);
   const suggestCache = new Map<string, string[]>();
   const suggest = (w: string): string[] => {
-    let s = suggestCache.get(w);
-    if (!s) {
-      s = spell.suggest(w).slice(0, 4);
-      if (suggestCache.size > 2000) suggestCache.clear();
-      suggestCache.set(w, s);
-    }
-    return s;
+    const hit = suggestCache.get(w);
+    if (hit) return hit;
+    const found = spell.suggest(w).slice(0, 4);
+    if (suggestCache.size > 2000) suggestCache.clear();
+    suggestCache.set(w, found);
+    return found;
   };
 
   /** Closed compounds the dictionary lacks ("rollout", "checkout", "setup"): two dictionary words of 3+ letters. */
