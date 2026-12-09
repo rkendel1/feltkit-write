@@ -238,7 +238,8 @@ export function createSpellingRule(options: SpellingRuleOptions): Rule {
         // ("forcast" is for+cast, but forecast is one vowel away).
         if ((!best || best.cost > 0.8) && isCompound(lower)) continue;
         if (!best || best.cost > 2.2) {
-          out.push(unknownWord(tok, w, capitalized ? 0.3 : 0.5));
+          // Shown (no replacement) so the person can add it to their dictionary; names stay quiet.
+          out.push(unknownWord(tok, w, capitalized ? 0.3 : 0.6));
           continue;
         }
         if ((counts.get(tok.text) ?? 0) > 1 && best.cost > 0.6) {
