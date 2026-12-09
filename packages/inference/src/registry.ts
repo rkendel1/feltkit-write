@@ -71,7 +71,7 @@ export function asTextGenerator(registry: ProviderRegistry) {
     describe() {
       const p = registry.active;
       const s = p?.status();
-      return { provider: p?.id ?? "none", model: s?.modelId ?? null, locality: p?.locality ?? ("on-device" as Locality), ready: s?.state === "ready" };
+      return { provider: p?.id ?? "none", model: s?.modelId ?? null, locality: p?.locality ?? ("on-device" as Locality), ready: s?.state === "ready" || s?.state === "generating" }; // busy is still loaded: requests queue
     },
     async generate(messages: ChatMessage[], options: GenerateOptions) {
       const p = registry.active;

@@ -283,6 +283,8 @@ export function createWritingApplication(o: WritingApplicationOptions & { mode?:
     capabilities: createWritingCapabilities(o),
     authorizer: permissionAuthorizer(),
     mode: o.mode ?? "production",
+    // AppPort clamps every capability timeout to this (default 120 s); local rewrites declare 180 s.
+    maxTimeoutMs: 180_000,
   });
 }
 

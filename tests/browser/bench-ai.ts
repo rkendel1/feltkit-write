@@ -54,7 +54,8 @@ try {
   const runs: unknown[] = [];
   for (const goal of ["professional", "concise", "friendly"]) {
     const r = await call("writing.rewrite", { text, goal, allowAI: true });
-    runs.push({ goal, roundTripMs: Math.round(r.ms), ok: r.ok, output: r.output, error: r.error });
+    const after = ((await call("writing.models.status", {})).output as { provider: { status: { state: string } } }).provider.status.state;
+    runs.push({ goal, roundTripMs: Math.round(r.ms), ok: r.ok, output: r.output, error: r.error, providerStateAfter: after });
   }
   out.rewrites = runs;
   const hm = (await call("writing.host.metrics", {})).output as { memory: number | null };
