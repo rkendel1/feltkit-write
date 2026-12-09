@@ -1,0 +1,22 @@
+{
+  "name": "feltkit-write",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local-first, browser-native writing assistant built on FeltKit and AppPort.",
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --test-reporter=spec \"packages/*/test/*.test.ts\"",
+    "build": "npm run build -w @feltkit-write/extension",
+    "test:browser": "node --test --test-concurrency=1 --test-reporter=spec \"tests/browser/*.test.ts\"",
+    "bench": "node tests/browser/bench.ts"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

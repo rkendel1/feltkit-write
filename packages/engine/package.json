@@ -1,0 +1,16 @@
+{
+  "name": "@feltkit-write/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Model-independent writing engine: deterministic checks, a normalized suggestion format, and pluggable engines and rewriters.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./dictionary": "./src/dictionary-node.ts"
+  },
+  "dependencies": {
+    "@feltkit-write/profile": "0.1.0",
+    "dictionary-en": "4.0.0",
+    "nspell": "2.1.5"
+  }
+}
