@@ -108,6 +108,17 @@ export interface MeaningCheck {
   warnings: string[];
 }
 
+/** How a model generation went, as measured by the provider. */
+export interface GenerationStats {
+  /** Time from request to the first streamed text. */
+  firstTokenMs: number | null;
+  /** Streamed text deltas (about one token each for WebLLM). */
+  chunks: number;
+  decodeChunksPerSecond: number | null;
+  /** The generation limit that applied. */
+  maxTokens: number;
+}
+
 export interface RewriteResult {
   original: string;
   rewritten: string;
@@ -118,6 +129,8 @@ export interface RewriteResult {
   requiresApproval: true;
   provenance: Provenance;
   durationMs: number;
+  /** Present for model rewrites. */
+  generation?: GenerationStats;
 }
 
 export interface Rewriter {
@@ -165,5 +178,5 @@ export interface TextGenerator {
   generate(
     messages: { role: "system" | "user" | "assistant"; content: string }[],
     options: { signal?: AbortSignal; maxTokens?: number; temperature?: number },
-  ): Promise<{ text: string }>;
+  ): Promise<{ text: string; stats?: Omit<GenerationStats, "maxTokens"> }>;
 }

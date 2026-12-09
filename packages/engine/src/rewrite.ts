@@ -135,7 +135,7 @@ export function createAIRewriter(generator: TextGenerator, options: { maxTokens?
       const d = generator.describe();
       if (!d.ready) throw new RewriteUnavailableError("No model is loaded. Load one in FeltKit Write settings, or use a rule-based rewrite.");
       const maxTokens = options.maxTokens ?? Math.min(1024, Math.max(64, Math.ceil(request.text.length / 2.5)));
-      const { text } = await generator.generate(buildRewriteMessages(request), { ...(signal ? { signal } : {}), maxTokens, temperature: options.temperature ?? 0.2 });
+      const { text, stats } = await generator.generate(buildRewriteMessages(request), { ...(signal ? { signal } : {}), maxTokens, temperature: options.temperature ?? 0.2 });
       const rewritten = cleanModelOutput(text);
       if (!rewritten) throw new RewriteUnavailableError("The model returned no text.");
       const after = generator.describe();
@@ -148,6 +148,7 @@ export function createAIRewriter(generator: TextGenerator, options: { maxTokens?
         requiresApproval: true,
         provenance: { origin: "ai", engine: "feltkit-write.ai-rewriter", engineVersion: REWRITE_PROMPT_VERSION, provider: after.provider, ...(after.model ? { model: after.model } : {}) },
         durationMs: Math.round(now() - t0),
+        ...(stats ? { generation: { ...stats, maxTokens } } : {}),
       };
     },
   };

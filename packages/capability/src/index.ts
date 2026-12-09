@@ -134,6 +134,7 @@ const RewriteOutput = s.object({
   requiresApproval: s.literal(true),
   provenance: Provenance,
   durationMs: s.number(),
+  generation: s.optional(s.object({ firstTokenMs: s.nullable(s.number()), chunks: s.number(), decodeChunksPerSecond: s.nullable(s.number()), maxTokens: s.number() })),
 });
 const ToneOutput = s.object({
   formality: s.number(),
@@ -293,8 +294,12 @@ function toAppPortError(error: unknown, signal: AbortSignal): AppPortError {
   if (signal.aborted || (error as Error)?.name === "AbortError") return new AppPortError("CANCELLED", "The request was cancelled.");
   if (error instanceof RewriteUnavailableError) return new AppPortError("writing.UNAVAILABLE", error.message, { details: { reason: "unavailable" } });
   const code = (error as { code?: string })?.code;
-  if (code === "UNSUPPORTED" || code === "NOT_LOADED" || code === "POLICY") return new AppPortError("writing.UNAVAILABLE", (error as Error).message, { details: { reason: code.toLowerCase() } });
-  return new AppPortError("INTERNAL_ERROR", "The writing engine failed.", { cause: error });
+  if (code === "UNSUPPORTED" || code === "NOT_LOADED" || code === "POLICY" || code === "BUSY") return new AppPortError("writing.UNAVAILABLE", (error as Error).message, { details: { reason: code.toLowerCase() } });
+  // Engine and model failures carry their technical message (device lost, out of memory…), never the user's text:
+  // only error messages from the engine are passed on, truncated.
+  const technical = String((error as Error)?.message ?? error).slice(0, 200);
+  if (code === "GENERATION_FAILED") return new AppPortError("INTERNAL_ERROR", "The local model failed while generating. Unload and reload it, or use a rule-based rewrite.", { cause: error, details: { reason: "generation-failed", error: technical } });
+  return new AppPortError("INTERNAL_ERROR", "The writing engine failed.", { cause: error, details: { reason: "engine-error", error: technical } });
 }
 
 export { WRITING_APPLICATION_ID as APPLICATION_ID };

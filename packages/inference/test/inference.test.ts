@@ -5,7 +5,7 @@ import { asTextGenerator, assessDevice, compatibility, InferenceError, ProviderR
 import { WEBLLM_CATALOG, WebLLMInferenceProvider, type ModelCache } from "../src/webllm.ts";
 
 // A fake MLC engine: the only seam is @feltdb/webllm's documented `engineFactory` test hook.
-function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; failLoad?: boolean } = {}) {
+function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; failLoad?: boolean; stuckFirstMs?: number } = {}) {
   const log: string[] = [];
   let interrupted = false;
   const factory = async ({ model, onProgress }: { model: string; onProgress: (p: { progress: number; text: string }) => void }) => {
@@ -17,12 +17,27 @@ function fakeEngine(opts: { reply?: string; delayMs?: number; loadMs?: number; f
     const engine = {
       chat: {
         completions: {
-          create: async (req: { messages: { content: string }[]; max_tokens?: number }) => {
+          create: async (req: { messages: { content: string }[]; max_tokens?: number; stream?: boolean }) => {
             log.push(`generate:max=${req.max_tokens}`);
             interrupted = false;
-            const end = Date.now() + (opts.delayMs ?? 0);
-            while (Date.now() < end && !interrupted) await new Promise((r) => setTimeout(r, 5));
-            return { choices: [{ message: { content: interrupted ? "partial" : (opts.reply ?? "ok") } }] };
+            const reply = opts.reply ?? "ok";
+            const words = reply.split(/(?= )/);
+            const perToken = (opts.delayMs ?? 0) / Math.max(1, words.length);
+            // Streams one word per chunk, like the real engine streams tokens; an interrupt ends the stream.
+            async function* chunks() {
+              // A first step that ignores interrupts (on a software GPU, prefill can take minutes).
+              if (opts.stuckFirstMs) await new Promise((r) => setTimeout(r, opts.stuckFirstMs));
+              for (const w of words) {
+                const end = Date.now() + perToken;
+                while (Date.now() < end && !interrupted) await new Promise((r) => setTimeout(r, 5));
+                if (interrupted) return;
+                yield { choices: [{ delta: { content: w } }] };
+              }
+            }
+            if (req.stream) return chunks();
+            let out = "";
+            for await (const c of chunks()) out += c.choices[0]!.delta.content;
+            return { choices: [{ message: { content: interrupted ? "partial" : out } }] };
           },
         },
       },
@@ -81,7 +96,8 @@ test("model selection is deterministic, respects shader-f16, storage and tier", 
   assert.equal(selectModel(WEBLLM_CATALOG, await assessDevice({})), null);
   const tiny: DeviceAssessment = { ...hi, storage: { quotaMB: 100, usageMB: 0 } };
   assert.equal(selectModel(WEBLLM_CATALOG, tiny), null);
-  assert.deepEqual(compatibility(WEBLLM_CATALOG[0]!, noF16).reasons, ["Needs shader-f16, which this GPU lacks."]);
+  const f16Only = WEBLLM_CATALOG.find((m) => m.id === "SmolLM2-360M-Instruct-q4f16_1-MLC")!;
+  assert.deepEqual(compatibility(f16Only, noF16).reasons, ["Needs shader-f16, which this GPU lacks."]);
 });
 
 test("load refuses without WebGPU and reports unsupported, with no engine created", async () => {
@@ -147,6 +163,8 @@ test("cancellation: an aborted load returns to idle and unloads the late engine;
   await assert.rejects(gen, { name: "AbortError" });
   assert.ok(Date.now() - t0 < 1000, "interrupted promptly");
   assert.ok(slowGen.log.includes("interrupt"));
+  // The engine stops at its next step; until then status says "generating". Then the model is still loaded.
+  for (let i = 0; i < 40 && q.status().state !== "ready"; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(q.status().state, "ready", "the model stays loaded after a cancelled generation");
 });
 
@@ -215,4 +233,37 @@ test("remote providers are refused unless the user explicitly allows them; revok
   await reg.setPolicy({ allowRemote: false });
   assert.equal(reg.active, null);
   assert.deepEqual(log, ["unload:org-hosted"]);
+});
+
+test("generation streams and reports time to first token and decode rate", async () => {
+  const { factory } = fakeEngine({ reply: "one two three four five", delayMs: 100 });
+  const p = new WebLLMInferenceProvider({ engineFactory: factory, cache: memCache(), assess: async () => ({ webgpu: true, tier: "standard", reasons: [] }) as unknown as DeviceAssessment });
+  await p.load(WEBLLM_CATALOG[0]!.id);
+  const r = await p.generate([{ role: "user", content: "x" }]);
+  assert.equal(r.text, "one two three four five");
+  assert.equal(r.stats?.chunks, 5);
+  assert.ok(r.stats!.firstTokenMs !== null && r.stats!.firstTokenMs < r.durationMs);
+  assert.ok(r.stats!.decodeChunksPerSecond! > 0);
+  await p.unload();
+});
+
+test("a cancelled generation the engine cannot stop at once releases the caller, and later requests fail fast as busy", async () => {
+  const { factory, log } = fakeEngine({ reply: "slow reply", stuckFirstMs: 400 });
+  const p = new WebLLMInferenceProvider({ engineFactory: factory, cache: memCache(), assess: async () => ({ webgpu: true, tier: "software", reasons: [] }) as unknown as DeviceAssessment });
+  await p.load(WEBLLM_CATALOG[0]!.id);
+  const ac = new AbortController();
+  const pending = p.generate([{ role: "user", content: "x" }], { signal: ac.signal });
+  setTimeout(() => ac.abort(), 50);
+  const t0 = Date.now();
+  await assert.rejects(pending, (e: Error) => e.name === "AbortError");
+  assert.ok(Date.now() - t0 < 200, "the caller is released when it cancels, not when the engine finishes its step");
+  assert.ok(log.includes("interrupt"));
+  assert.equal(p.status().state, "generating", "status tells the truth: the GPU is still busy");
+  await assert.rejects(p.generate([{ role: "user", content: "y" }]), (e: InferenceError) => e.code === "BUSY" && /still stopping/.test(e.message));
+  // Once the engine finishes the step, the model is usable again.
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(p.status().state, "ready");
+  const ok = await p.generate([{ role: "user", content: "z" }]);
+  assert.ok(ok.text.length > 0);
+  await p.unload();
 });

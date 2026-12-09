@@ -5,3 +5,5 @@ dist/
 test-results/
 apps/extension/vendor/
 dist-test/
+tests/browser/fixtures/editors/build/
+tests/browser/fixtures/webllm/build/

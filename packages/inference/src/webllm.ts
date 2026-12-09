@@ -8,6 +8,7 @@ import { abortError, InferenceError, type CacheInfo, type ChatMessage, type Devi
  * `ndarray-cache.json` (weights) plus its compiled WebGPU library, on 2026-12-09. VRAM figures are WebLLM's.
  */
 export const WEBLLM_CATALOG: readonly ModelDescriptor[] = Object.freeze([
+  { id: "SmolLM2-135M-Instruct-q0f32-MLC", label: "SmolLM2 135M", provider: "webllm", parameters: "135M", quantization: "q0f32", vramRequiredMB: 719, downloadMB: 269, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest compute per token (unquantized f32). For short corrections on slow or software GPUs; not for rewriting." },
   { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 360M (f16)", provider: "webllm", parameters: "360M", quantization: "q4f16_1", vramRequiredMB: 376, downloadMB: 200.5, requiresShaderF16: true, contextWindow: 4096, notes: "Smallest and fastest. Good for short fixes; weak at rewriting." },
   { id: "SmolLM2-360M-Instruct-q4f32_1-MLC", label: "SmolLM2 360M", provider: "webllm", parameters: "360M", quantization: "q4f32_1", vramRequiredMB: 580, downloadMB: 200.5, requiresShaderF16: false, contextWindow: 4096, notes: "Smallest model for GPUs without shader-f16. Weak at rewriting." },
   { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 0.5B (f16)", provider: "webllm", parameters: "0.5B", quantization: "q4f16_1", vramRequiredMB: 945, downloadMB: 270.6, requiresShaderF16: true, contextWindow: 4096, notes: "Small; better instruction following than SmolLM2." },
@@ -82,6 +83,7 @@ export class WebLLMInferenceProvider implements InferenceProvider {
   #llm: WebLLMProvider | null = null;
   #worker: Worker | null = null;
   #queue: Promise<unknown> = Promise.resolve();
+  #draining: Promise<unknown> | null = null;
   #loadToken = 0;
 
   constructor(options: WebLLMProviderOptions = {}) {
@@ -195,31 +197,72 @@ export class WebLLMInferenceProvider implements InferenceProvider {
   }
 
   generate(messages: ChatMessage[], options: GenerateOptions = {}): Promise<GenerateResult> {
+    // A cancelled generation the engine could not stop yet (WebLLM interrupts between steps; on a slow GPU one step
+    // can take minutes) still occupies the GPU. Refuse at once rather than queue invisibly behind it.
+    if (this.#draining) return Promise.reject(new InferenceError("BUSY", "The model is still stopping a cancelled request. Try again shortly, or unload the model."));
     const run = async (): Promise<GenerateResult> => {
       const { signal } = options;
       signal?.throwIfAborted();
       const llm = this.#llm;
       const modelId = this.#status.modelId;
       if (!llm || !modelId || this.#status.state !== "ready") throw new InferenceError("NOT_LOADED", "No model is loaded.");
-      const onAbort = () => llm.interrupt();
-      signal?.addEventListener("abort", onAbort, { once: true });
       this.#set({ ...this.#status, state: "generating" });
       const t0 = now();
-      try {
-        const text = await llm.generate(messages, {
+      let first: number | null = null;
+      let chunks = 0;
+      // Streamed so every generation reports time to first token and decode rate.
+      const consume = (async () => {
+        let text = "";
+        for await (const delta of llm.stream(messages, {
           ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
           ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-        });
-        if (signal?.aborted) throw abortError(signal.reason);
-        const durationMs = Math.round(now() - t0);
-        if (this.#llm === llm) this.#set({ ...this.#status, state: "ready", lastGenerateMs: durationMs });
-        return { text, provider: this.id, model: modelId, durationMs };
-      } catch (error) {
+        })) {
+          if (first === null) first = now();
+          chunks++;
+          text += delta;
+          if (signal?.aborted) break;
+        }
+        return text;
+      })();
+      const settle = () => {
         if (this.#llm === llm && (this.#status.state as string) === "generating") this.#set({ ...this.#status, state: "ready" });
-        if (signal?.aborted) throw abortError(signal.reason);
+      };
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => {
+          llm.interrupt();
+          reject(abortError(signal?.reason));
+        };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      try {
+        const text = await Promise.race([consume, aborted]);
+        const end = now();
+        const durationMs = Math.round(end - t0);
+        const decodeMs = first === null ? 0 : end - first;
+        const stats = {
+          firstTokenMs: first === null ? null : Math.round(first - t0),
+          chunks,
+          decodeChunksPerSecond: chunks > 1 && decodeMs > 0 ? Math.round(((chunks - 1) / decodeMs) * 1000 * 10) / 10 : null,
+        };
+        if (this.#llm === llm) this.#set({ ...this.#status, state: "ready", lastGenerateMs: durationMs });
+        return { text, provider: this.id, model: modelId, durationMs, stats };
+      } catch (error) {
+        if (signal?.aborted) {
+          // The caller is released now; the engine finishes its current step in the background.
+          const drain = consume.catch(() => undefined).finally(() => {
+            if (this.#draining === drain) this.#draining = null;
+            settle();
+          });
+          this.#draining = drain;
+          throw abortError(signal.reason);
+        }
+        settle();
         throw error instanceof InferenceError ? error : new InferenceError("GENERATION_FAILED", (error as Error).message, { cause: error });
       } finally {
-        signal?.removeEventListener("abort", onAbort);
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
+        aborted.catch(() => undefined);
       }
     };
     // One generation at a time: the engine is not reentrant.
@@ -236,6 +279,7 @@ export class WebLLMInferenceProvider implements InferenceProvider {
     const llm = this.#llm;
     const worker = this.#worker;
     this.#llm = null;
+    this.#draining = null;
     this.#worker = null;
     try {
       await Promise.race([llm?.shutdown(), new Promise((r) => setTimeout(r, 2000))]);
