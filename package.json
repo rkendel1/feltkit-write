@@ -16,14 +16,25 @@
     "test": "node --test --test-reporter=spec \"packages/*/test/*.test.ts\"",
     "build": "npm run build -w @feltkit-write/extension",
     "test:browser": "node --test --test-concurrency=1 --test-reporter=spec \"tests/browser/*.test.ts\"",
-    "bench": "node tests/browser/bench.ts"
+    "bench": "node tests/browser/bench.ts",
+    "inspect": "node apps/extension/scripts/inspect-package.ts apps/extension/dist",
+    "matrix": "node tests/browser/editors.ts --out test-results",
+    "quality": "node packages/engine/test/quality.ts all"
   },
   "devDependencies": {
     "@types/chrome": "0.3.10",
     "@types/node": "^24.0.0",
     "@types/nspell": "^2.1.6",
+    "ckeditor5": "49.2.1",
     "esbuild": "0.28.2",
     "playwright": "1.63.0",
+    "prosemirror-example-setup": "1.2.4",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-schema-basic": "1.2.5",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.44.3",
+    "quill": "2.0.3",
+    "tinymce": "8.11.1",
     "typescript": "7.0.2"
   }
 }

@@ -205,32 +205,43 @@ describe("settings and profile", () => {
     }
   });
 
-  test("'Ignore everywhere' and 'Add to dictionary' persist and apply to new pages", async () => {
-    const l = await launch();
+  test("'Ignore everywhere' and 'Add to dictionary' persist, apply to new pages and survive a browser restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fkw-dict-"));
+    let l = await launch({ userDataDir: dir });
     try {
       let page = await openFixture(l, server, "textarea.html");
       await page.click("#ta");
-      await page.keyboard.type("We recieve the onboarded users.");
+      await page.keyboard.type("We recieve the dogfooded builds.");
       await waitForUnderlines(page, (u) => u.length === 2);
       await openCardFor(page, "#ta", "recieve");
       await page.locator(`${OVERLAY} .card [data-action="ignore"]`).click();
-      await openCardFor(page, "#ta", "onboarded");
+      await openCardFor(page, "#ta", "dogfooded");
       await page.locator(`${OVERLAY} .card [data-action="add-word"]`).click();
       await l.worker.evaluate(() => new Promise((r) => setTimeout(r, 400)));
       const settings = await settingsOf(l);
       assert.ok((settings.ignored as string[]).some((f) => f.endsWith(":recieve")), JSON.stringify(settings.ignored));
       const profile = (await l.worker.evaluate(() => chrome.storage.local.get("profile"))).profile as { preferences: { acceptedWords: string[] } };
-      assert.deepEqual(profile.preferences.acceptedWords, ["onboarded"]);
+      assert.deepEqual(profile.preferences.acceptedWords, ["dogfooded"]);
       // The stored settings hold a rule fingerprint, never the surrounding text.
       assert.ok(!JSON.stringify(settings).includes("We recieve"));
 
       page = await openFixture(l, server, "textarea.html");
       await page.click("#ta");
-      await page.keyboard.type("They recieve onboarded users too. teh end.");
+      await page.keyboard.type("They recieve dogfooded builds too. teh end.");
       const u = await waitForUnderlines(page, (u) => u.length >= 1);
       await page.waitForTimeout(600);
       assert.equal((await underlines(page)).length, u.length);
       assert.equal(u.length, 1, "only 'teh' is left");
+      await l.close({ keepProfile: true });
+
+      // The personal dictionary and ignore rules are durable: a new browser session on the same profile keeps them.
+      l = await launch({ userDataDir: dir });
+      page = await openFixture(l, server, "textarea.html");
+      await page.click("#ta");
+      await page.keyboard.type("They recieve dogfooded builds. teh end.");
+      await waitForUnderlines(page, (u) => u.length >= 1);
+      await page.waitForTimeout(600);
+      assert.equal((await underlines(page)).length, 1, "after restart, only 'teh' is flagged");
     } finally {
       await l.close();
     }
