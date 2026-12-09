@@ -40,6 +40,8 @@ export interface ProfilePreferences {
   maxSentenceWords: number;
   /** Words the user accepts as correctly spelled (a personal dictionary). */
   acceptedWords: string[];
+  /** Built-in vocabulary packs the spelling check treats as correct (business, technical, informal words). */
+  vocabularies: VocabularyId[];
   phrasesToAvoid: AvoidedPhrase[];
   preferredTerms: PreferredTerm[];
   contractions: "allow" | "avoid";
@@ -47,6 +49,10 @@ export interface ProfilePreferences {
   /** Free-text guidance for rewriting ("I write to engineers; keep it direct"). Sent only to the provider the user enabled. */
   notes: string;
 }
+
+/** Built-in vocabulary packs. The words themselves live in the engine; the profile stores only the choice. */
+export const VOCABULARY_IDS = ["business", "technical", "informal"] as const;
+export type VocabularyId = (typeof VOCABULARY_IDS)[number];
 
 export interface InferredPreference {
   key: string;
@@ -70,6 +76,7 @@ export const DEFAULT_PREFERENCES: Readonly<ProfilePreferences> = Object.freeze({
   formality: "neutral",
   maxSentenceWords: 35,
   acceptedWords: [],
+  vocabularies: [...VOCABULARY_IDS],
   phrasesToAvoid: [],
   preferredTerms: [],
   contractions: "allow",
@@ -122,6 +129,10 @@ export function validateProfile(value: unknown): WritingProfile {
   const acceptedWords = p.acceptedWords ?? [];
   if (!Array.isArray(acceptedWords) || acceptedWords.length > 5000 || !acceptedWords.every((w) => isStr(w, 64) && /^\S+$/.test(w)))
     problems.push("preferences.acceptedWords must be at most 5000 single words");
+
+  const vocabularies = p.vocabularies ?? [...VOCABULARY_IDS];
+  if (!Array.isArray(vocabularies) || !vocabularies.every((v) => VOCABULARY_IDS.includes(v as VocabularyId)))
+    problems.push(`preferences.vocabularies must be a list of ${VOCABULARY_IDS.join(", ")}`);
 
   const phrasesToAvoid = p.phrasesToAvoid ?? [];
   if (
@@ -179,6 +190,7 @@ export function validateProfile(value: unknown): WritingProfile {
       formality: formality as Formality,
       maxSentenceWords: maxSentenceWords as number,
       acceptedWords: dedupe((acceptedWords as string[]).map((w) => w.trim())),
+      vocabularies: dedupe(vocabularies as string[]) as VocabularyId[],
       phrasesToAvoid: (phrasesToAvoid as AvoidedPhrase[]).map((a) => ({
         phrase: a.phrase.trim(),
         ...(a.suggestion !== undefined ? { suggestion: a.suggestion } : {}),

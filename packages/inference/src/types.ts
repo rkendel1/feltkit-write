@@ -54,7 +54,11 @@ export interface ModelDescriptor {
   contextWindow?: number;
   /** What it is good for, honestly. */
   notes: string;
+  /** Which profile it serves (see selectModel): lightweight, balanced or quality. */
+  profile: ModelProfile;
 }
+
+export type ModelProfile = "lightweight" | "balanced" | "quality";
 
 export interface GenerateOptions {
   signal?: AbortSignal;
@@ -67,6 +71,8 @@ export interface GenerateResult {
   provider: string;
   model: string;
   durationMs: number;
+  /** Measured on this generation. Chunks are the streamed text deltas (about one token each in WebLLM). */
+  stats?: { firstTokenMs: number | null; chunks: number; decodeChunksPerSecond: number | null };
 }
 
 export interface CacheInfo {
@@ -100,7 +106,7 @@ export interface InferenceProvider {
 }
 
 export class InferenceError extends Error {
-  readonly code: "UNSUPPORTED" | "NOT_LOADED" | "LOAD_FAILED" | "GENERATION_FAILED" | "POLICY" | "UNKNOWN_MODEL";
+  readonly code: "UNSUPPORTED" | "NOT_LOADED" | "LOAD_FAILED" | "GENERATION_FAILED" | "POLICY" | "UNKNOWN_MODEL" | "BUSY";
   constructor(code: InferenceError["code"], message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "InferenceError";

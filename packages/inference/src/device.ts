@@ -1,4 +1,4 @@
-import type { DeviceAssessment, ModelDescriptor } from "./types.ts";
+import type { ModelProfile, DeviceAssessment, ModelDescriptor } from "./types.ts";
 
 /** The subset of the WebGPU API the assessment reads; typed locally so non-WebGPU hosts compile. */
 interface GPUAdapterLike {
@@ -58,7 +58,7 @@ export async function assessDevice(nav: NavigatorLike | undefined = (globalThis 
   let tier: DeviceAssessment["tier"];
   if (isFallback) {
     tier = "software";
-    reasons.push("The WebGPU adapter is a software (CPU) implementation. Models can load, but rewriting will be very slow.");
+    reasons.push("The WebGPU adapter is a software (CPU) implementation. Measured here, no model produced any output within 9 minutes, so no model is recommended. Rule-based checks are unaffected.");
   } else if (a.maxStorageBufferBindingSizeMB < 256 || (base.deviceMemoryGB !== undefined && base.deviceMemoryGB < 4)) {
     tier = "low";
     reasons.push("Limited GPU buffer size or device memory: only the smallest models are recommended.");
@@ -83,21 +83,39 @@ export function compatibility(model: ModelDescriptor, device: DeviceAssessment):
   return { ok: reasons.length === 0, reasons };
 }
 
-export type ModelPreference = "smallest" | "balanced" | "quality";
+/**
+ * Model profiles. They are chosen by what a model is fit for and what it costs on the device, not by parameter
+ * count alone:
+ *   lightweight — short corrections; fewest weight bytes read per token (decode is usually memory-bound).
+ *   balanced    — rewriting for tone and clarity at interactive speed on a typical GPU.
+ *   quality     — the best rewriting in the catalog; needs a capable GPU.
+ * The profile of each model is in the catalog (`ModelDescriptor.profile`).
+ */
+export type ModelPreference = ModelProfile;
 
 /**
- * Picks a model deterministically from what the device can run. Prefers f16 variants when supported (less
- * memory), never selects a model that fails {@link compatibility}, and returns null when nothing fits.
+ * Picks a model deterministically from what the device can run:
+ *   - never on a software adapter (measured: no output in 9 minutes; the device is then lost);
+ *   - never a model that fails {@link compatibility};
+ *   - f16 variants when the GPU supports them (less memory);
+ *   - within the profile, the smallest download, which is also the fewest bytes read per token;
+ *   - on low-tier devices, at most "lightweight"; "quality" only on high-tier devices;
+ *   - a lighter profile if nothing in the requested one fits.
+ * Returns null when nothing fits.
  */
 export function selectModel(models: readonly ModelDescriptor[], device: DeviceAssessment, preference: ModelPreference = "balanced"): ModelDescriptor | null {
+  if (device.tier === "software" || device.tier === "none") return null;
   const runnable = models.filter((m) => compatibility(m, device).ok);
   if (!runnable.length) return null;
   const byF16 = runnable.filter((m) => m.requiresShaderF16 === Boolean(device.adapter?.shaderF16));
-  const pool = (byF16.length ? byF16 : runnable).slice().sort((a, b) => (a.vramRequiredMB ?? 0) - (b.vramRequiredMB ?? 0));
-  if (preference === "smallest" || device.tier === "software" || device.tier === "low") return pool[0]!;
-  if (preference === "quality" && device.tier === "high") return pool[pool.length - 1]!;
-  // Balanced: the largest model under ~2 GB of VRAM on high-tier devices, ~1 GB otherwise.
-  const budget = device.tier === "high" ? 2000 : 1000;
-  const fitting = pool.filter((m) => (m.vramRequiredMB ?? 0) <= budget);
-  return (fitting.length ? fitting[fitting.length - 1] : pool[0])!;
+  const pool = byF16.length ? byF16 : runnable;
+  const order: ModelProfile[] = ["lightweight", "balanced", "quality"];
+  let want = order.indexOf(preference);
+  if (device.tier === "low") want = 0;
+  if (preference === "quality" && device.tier !== "high") want = 1;
+  for (let i = want; i >= 0; i--) {
+    const inProfile = pool.filter((m) => m.profile === order[i]).sort((a, b) => (a.downloadMB ?? Infinity) - (b.downloadMB ?? Infinity) || a.id.localeCompare(b.id));
+    if (inProfile.length) return inProfile[0]!;
+  }
+  return null;
 }

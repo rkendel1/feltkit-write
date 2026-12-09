@@ -4,7 +4,7 @@
  */
 import { ISSUE_CATEGORIES, type Suggestion } from "@feltkit-write/engine";
 import type { CacheInfo, DeviceAssessment, ModelDescriptor, ProviderStatus } from "@feltkit-write/inference";
-import { createProfile, exportProfile, importProfile, ProfileError, updatePreferences, validateProfile, type WritingProfile, decideInferred } from "@feltkit-write/profile";
+import { createProfile, exportProfile, importProfile, ProfileError, updatePreferences, validateProfile, VOCABULARY_IDS, type VocabularyId, type WritingProfile, decideInferred } from "@feltkit-write/profile";
 import { call } from "../shared/appport-runtime.ts";
 import { normalizeSettings, patternOrigin, STORAGE_KEYS, type Settings } from "../shared/settings.ts";
 import { h, nodes } from "../content/ui.ts";
@@ -175,6 +175,9 @@ function profileSection(): HTMLElement {
   const maxWords = h("input", { type: "number", id: "max-words", min: "8", max: "120", value: String(p.maxSentenceWords) });
   const words = h("textarea", { id: "accepted-words", placeholder: "One word per line" });
   words.value = p.acceptedWords.join("\n");
+  const VOCAB_LABELS: Record<VocabularyId, string> = { business: "Business (onboard, roadmap, stakeholder…)", technical: "Technical (async, linter, rebase…)", informal: "Informal (btw, lol, tbh…)" };
+  const vocab = h("div", { id: "vocabularies" }, ...VOCABULARY_IDS.map((v) =>
+    h("label", { class: "row" }, h("input", { type: "checkbox", "data-vocabulary": v, checked: p.vocabularies.includes(v) ? "" : undefined }), VOCAB_LABELS[v])));
   const avoid = h("textarea", { id: "avoid", placeholder: "circle back => follow up" });
   avoid.value = p.phrasesToAvoid.map((a) => (a.suggestion ? `${a.phrase} => ${a.suggestion}` : a.phrase)).join("\n");
   const terms = h("textarea", { id: "terms", placeholder: "sign in <= log in, login" });
@@ -192,6 +195,7 @@ function profileSection(): HTMLElement {
         passiveVoice: (passive as HTMLSelectElement).value as never,
         maxSentenceWords: Number(maxWords.value),
         acceptedWords: lines(words),
+        vocabularies: [...vocab.querySelectorAll<HTMLInputElement>("input[data-vocabulary]")].filter((c) => c.checked).map((c) => c.dataset.vocabulary as VocabularyId),
         phrasesToAvoid: lines(avoid).map((l) => { const [phrase, suggestion] = l.split("=>").map((x) => x.trim()); return suggestion ? { phrase: phrase!, suggestion } : { phrase: phrase! }; }),
         preferredTerms: lines(terms).flatMap((l) => { const [use, rest] = l.split("<=").map((x) => x.trim()); return use && rest ? [{ use, insteadOf: rest.split(",").map((x) => x.trim()).filter(Boolean) }] : []; }),
         notes: notes.value,
@@ -220,7 +224,7 @@ function profileSection(): HTMLElement {
     h("p", { class: "muted", text: "Your preferences, in a file you own. FeltKit Write does not learn from or keep your writing. The profile works the same with or without AI." }),
     h("div", { class: "grid" },
       ...field("Preferred tone", tone), ...field("Formality", formality), ...field("Contractions", contractions), ...field("Passive voice", passive),
-      ...field("Longest sentence (words)", maxWords), ...field("My dictionary", words), ...field("Phrases to avoid (phrase => instead)", avoid),
+      ...field("Longest sentence (words)", maxWords), ...field("My dictionary", words), ...field("Also accept words from", vocab), ...field("Phrases to avoid (phrase => instead)", avoid),
       ...field("Preferred terms (use <= instead of, ...)", terms), ...field("Notes for rewriting (sent only to your local model)", notes),
     ),
     profile.inferred.length

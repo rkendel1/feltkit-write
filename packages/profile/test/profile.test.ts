@@ -42,3 +42,16 @@ test("model-proposed preferences do not influence rewriting until the user accep
   // Preferences stay untouched by inference decisions.
   assert.deepEqual(p.preferences, createProfile("x", now).preferences);
 });
+
+test("vocabulary packs: default to all, validated, and survive export/import", () => {
+  const p = createProfile("v", now);
+  assert.deepEqual(p.preferences.vocabularies, ["business", "technical", "informal"]);
+  const q = updatePreferences(p, { vocabularies: ["technical"] }, now);
+  assert.deepEqual(importProfile(exportProfile(q)).preferences.vocabularies, ["technical"]);
+  const bad = JSON.parse(exportProfile(p));
+  bad.preferences.vocabularies = ["medical"];
+  assert.throws(() => importProfile(JSON.stringify(bad)), ProfileError);
+  const legacy = JSON.parse(exportProfile(p));
+  delete legacy.preferences.vocabularies;
+  assert.deepEqual(importProfile(JSON.stringify(legacy)).preferences.vocabularies, ["business", "technical", "informal"]);
+});

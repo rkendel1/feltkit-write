@@ -1,3 +1,4 @@
+import { vocabularyOf } from "../vocabulary.ts";
 import { capitalize, isSentenceStart, matchCase } from "../text.ts";
 import { make, phrasePattern, type Rule, type RuleContext } from "./context.ts";
 import type { Suggestion } from "../types.ts";
@@ -80,13 +81,18 @@ const sentenceCapital: Rule = {
   category: "grammar",
   check(ctx) {
     const out: Suggestion[] = [];
-    for (const s of ctx.sentences) {
-      const tok = ctx.tokens.find((t) => t.start >= s.start && t.start < s.end);
-      if (!tok || tok.start !== firstWordStart(ctx.text, s.start)) continue;
+    const starts = ctx.sentences.map((s) => ctx.tokens.find((t) => t.start >= s.start && t.start < s.end && t.start === firstWordStart(ctx.text, s.start)));
+    // Deliberate lowercase register (chat): no sentence starts with a capital. Still mentioned, below the default threshold.
+    const lowercaseRegister = !starts.some((t) => t && /^[A-Z]/.test(t.text) && t.text !== "I");
+    for (const [i, s] of ctx.sentences.entries()) {
+      const tok = starts[i];
+      if (!tok) continue;
       if (!/^[a-z]/.test(tok.text) || tok.text === "i") continue;
       // Only sentences that end like sentences: avoids flagging list items, fragments and lowercase brands in chat.
       if (!/[.!?]["'”’)]*$/.test(ctx.text.slice(s.start, s.end)) || ctx.sentences.length < 2 && s.end - s.start < 25) continue;
-      out.push(make({ rule: this.id, category: "grammar", range: tok, text: ctx.text, replacement: capitalize(tok.text), explanation: "Start a sentence with a capital letter.", confidence: 0.85 }));
+      // Chat abbreviations ("btw", "omg") are conventionally lowercase.
+      const chat = vocabularyOf(tok.text, ["informal"]) !== null && tok.text.length <= 4;
+      out.push(make({ rule: this.id, category: "grammar", range: tok, text: ctx.text, replacement: capitalize(tok.text), explanation: "Start a sentence with a capital letter.", confidence: lowercaseRegister || chat ? 0.5 : 0.85 }));
     }
     return out;
   },
@@ -142,6 +148,46 @@ const phrases: Rule = {
   },
 };
 
+const COMPARATIVES = "higher|lower|faster|slower|bigger|smaller|larger|greater|better|worse|longer|shorter|cheaper|easier|harder|older|newer|stronger|weaker|wider|narrower|heavier|lighter|busier|riskier|safer|smarter|simpler|clearer|quicker|more|less|fewer|rather|other";
+const POSSESSED = "help|patience|time|support|feedback|understanding|reply|response|email|message|input|attention|cooperation|consideration|business|interest|order|account|team|work|question|questions|comments|thoughts";
+const CLAUSE_START = String.raw`(?:^|[.!?;:,]\s*|\b(?:so|ok|okay|now|then|well|yes|yeah|alright)\s+)`;
+const LETS_VERBS = "go|try|do|get|see|make|start|discuss|talk|meet|sync|take|check|move|keep|focus|plan|review|look|circle|catch|grab|hop|chat|schedule|set|wrap|use|find|figure|aim|get|put|call";
+
+/**
+ * Commonly confused words, each only in a context where the intended word is unambiguous. The target word is the
+ * whole match (context is in lookbehind/lookahead), so the suggestion replaces exactly one word or phrase.
+ */
+const CONFUSABLES: [RegExp, string, string, number][] = [
+  [new RegExp(String.raw`(?<=\b(?:${COMPARATIVES})\s+)then\b(?=\s+(?:expected|anticipated|usual|normal|planned|predicted|forecast|projected|before|ever|last|average|budgeted|required|necessary|needed|we|i|you|they|he|she|it|the|a|an|our|their|that|this|in|on|at)\b)`, "gi"), "than", 'Use "than" for comparisons; "then" is about time.', 0.88],
+  [/(?<=\b(?:new|policy|change|decision|issue|outage|bug|delay|rule|update|this|that|it|which|who)\s+)effects(?=\s+(?:every|all|our|your|their|my|his|her|us|them|him|me|everyone|everybody|anyone|customers|users|employees)\b)/gi, "affects", '"Affects" is the verb (to influence); "effects" is the noun.', 0.85],
+  [/\bwhen ever\b/gi, "whenever", '"Whenever" is one word.', 0.85],
+  [/\bwhere ever\b/gi, "wherever", '"Wherever" is one word.', 0.8],
+  [/(?<=\b(?:for|of|with|about|on|from|by|appreciate|to)\s+)you(?:'|’)re(?=\s+(?!(?:welcome|right|wrong|not|going|able|on|in|here|there|the|a|an|so|very|too|all|both|still|now)\b)[a-z]+\b)/gi, "your", '"Your" is the possessive; "you\'re" means "you are".', 0.85],
+  [new RegExp(String.raw`(?<=\b(?:for|of|with|to|on|about)\s+)you(?=\s+(?:${POSSESSED})\b)`, "gi"), "your", 'A possessive is needed here: "your".', 0.82],
+  [/\bweather or not\b/gi, "whether or not", 'Use "whether" (if) here; "weather" is about the sky.', 0.95],
+  [/(?<=\b(?:confirm|confirming|know|knowing|see|check|checking|decide|deciding|wonder|wondering|ask|asking|asked|unsure|sure|determine|tell|unclear|regardless of|question of)\s+)weather(?=\s+(?:the|we|you|they|it|i|this|that|to|there|he|she|our|your|their|anyone|someone)\b)/gi, "whether", 'Use "whether" (if) here; "weather" is about the sky.', 0.85],
+  [new RegExp(String.raw`(?<=${CLAUSE_START})lets(?=\s+(?:${LETS_VERBS})\b)`, "gim"), "let's", '"Let\'s" (let us) needs an apostrophe.', 0.85],
+  [/\btheir(?=\s+(?:is|are|was|were|isn't|aren't|wasn't|weren't)\b)/gi, "there", 'Use "there" with "is/are"; "their" is possessive.', 0.88],
+  [/(?<=\b(?:see you|meet you|be|get|go|over|out|from|stay|wait)\s+)their(?=\s*(?:[.!?,]|$)|\s+(?:at|on|soon|later|tomorrow|today|tonight|by|around|early)\b)/gim, "there", 'Use "there" for a place; "their" is possessive.', 0.85],
+];
+
+const confusables: Rule = {
+  id: "grammar.confusable",
+  category: "grammar",
+  check(ctx) {
+    const out: Suggestion[] = [];
+    for (const [re, fix, why, confidence] of CONFUSABLES) {
+      re.lastIndex = 0;
+      for (let m = re.exec(ctx.text); m; m = re.exec(ctx.text)) {
+        const range = { start: m.index, end: m.index + m[0].length };
+        if (ctx.isProtected(range)) continue;
+        out.push(make({ rule: this.id, category: "grammar", range, text: ctx.text, replacement: matchCase(m[0], fix), explanation: why, confidence }));
+      }
+    }
+    return out;
+  },
+};
+
 const AUXILIARY = new Set(["does", "did", "do", "will", "would", "can", "could", "should", "shall", "may", "might", "must", "to", "let", "make", "makes", "made", "help", "helps", "why", "not", "doesn't", "didn't", "won't", "can't"]);
 
 /** A small, conservative subject–verb agreement check for pronoun subjects. */
@@ -180,6 +226,6 @@ const agreement: Rule = {
   },
 };
 
-export const GRAMMAR_RULES: readonly Rule[] = [repeatedWord, articles, lowercaseI, sentenceCapital, phrases, agreement];
+export const GRAMMAR_RULES: readonly Rule[] = [repeatedWord, articles, lowercaseI, sentenceCapital, phrases, confusables, agreement];
 
 export type { RuleContext };

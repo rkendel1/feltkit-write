@@ -3,6 +3,7 @@
  * local model. Content scripts, the options page and the popup reach it only through AppPort envelopes over
  * extension messaging. It holds no settings of its own: the service worker sends them.
  */
+import { pageOrigin } from "../shared/sender.ts";
 import { defineCapability, type AnyCapability } from "@appport/core";
 import { createServer, type Identity } from "@appport/server";
 import { AppPortError } from "@appport/protocol";
@@ -65,15 +66,31 @@ const registry = new ProviderRegistry({ allowRemote: false });
 let webllm: InferenceProvider | null = null;
 let loadController: AbortController | null = null;
 
+declare const __REMOTE_MODEL_LIBS__: boolean;
+
+/** Model libraries (WebGPU WASM) packaged in this build, by model id. */
+let packagedLibs: Promise<Record<string, string>> | null = null;
+const packaged = (): Promise<Record<string, string>> =>
+  (packagedLibs ??= fetch(chrome.runtime.getURL("models/libs.json")).then((r) => (r.ok ? (r.json() as Promise<Record<string, string>>) : {}), () => ({})));
+
+/** Why a model cannot be used in this build, or null. Distributed builds never load model code from the network. */
+async function notPackaged(modelId: string): Promise<string | null> {
+  if (__REMOTE_MODEL_LIBS__ || (await packaged())[modelId]) return null;
+  return "This model's runtime library is not included in this build of FeltKit Write.";
+}
+
 async function provider(): Promise<InferenceProvider> {
   if (webllm) return webllm;
   const [{ WebLLMInferenceProvider }, webllmLib] = await Promise.all([import("@feltkit-write/inference/webllm"), import("@mlc-ai/web-llm")]);
-  // Model libraries shipped inside the extension replace remote ones: no remotely loaded code.
-  const vendored: Record<string, string> = await fetch(chrome.runtime.getURL("models/libs.json")).then((r) => (r.ok ? r.json() : {}), () => ({}));
+  const vendored = await packaged();
   const appConfig = {
     ...webllmLib.prebuiltAppConfig,
     cacheBackend: "cache" as const,
-    model_list: webllmLib.prebuiltAppConfig.model_list.map((m: { model_id: string; model_lib: string }) => (vendored[m.model_id] ? { ...m, model_lib: chrome.runtime.getURL(vendored[m.model_id]!) } : m)),
+    // Packaged libraries replace WebLLM's GitHub URLs. Unless this is a development build, models without a
+    // packaged library are removed, so WebLLM has no remote code URL to fetch.
+    model_list: webllmLib.prebuiltAppConfig.model_list
+      .filter((m: { model_id: string }) => (__REMOTE_MODEL_LIBS__ ? true : m.model_id in vendored))
+      .map((m: { model_id: string; model_lib: string }) => (vendored[m.model_id] ? { ...m, model_lib: chrome.runtime.getURL(vendored[m.model_id]!) } : m)),
   };
   webllm = new WebLLMInferenceProvider({
     createWorker: () => new Worker(chrome.runtime.getURL("webllm-worker.js"), { type: "module" }),
@@ -104,9 +121,13 @@ const modelCapabilities: AnyCapability[] = [
       const device = await p.assess();
       const models = await p.listModels();
       const withState = await Promise.all(
-        models.map(async (m) => ({ ...m, ...compatibility(m, device), cache: await p.cacheInfo(m.id).catch((e: Error) => ({ modelId: m.id, cached: false, error: e.message })) })),
+        models.map(async (m) => {
+          const c = compatibility(m, device);
+          const missing = await notPackaged(m.id);
+          return { ...m, ...c, ...(missing ? { ok: false, reasons: [missing, ...c.reasons] } : {}), packaged: !missing, cache: await p.cacheInfo(m.id).catch((e: Error) => ({ modelId: m.id, cached: false, error: e.message })) };
+        }),
       );
-      return { device, models: withState, recommended: selectModel(models, device)?.id ?? null, provider: { id: p.id, displayName: p.displayName, locality: p.locality, status: p.status() }, vendoredLibraries: await vendoredList(), timings };
+      return { device, models: withState, recommended: selectModel(models, device)?.id ?? null, provider: { id: p.id, displayName: p.displayName, locality: p.locality, status: p.status() }, vendoredLibraries: Object.keys(await packaged()), timings };
     },
   }),
   defineCapability({
@@ -120,6 +141,8 @@ const modelCapabilities: AnyCapability[] = [
     handler: async ({ modelId }) => {
       const p = await provider();
       // Refuse up front rather than report a start that can only fail.
+      const missing = await notPackaged(modelId);
+      if (missing) throw new AppPortError("writing.UNAVAILABLE", missing, { details: { reason: "not-packaged" } });
       const device = await p.assess();
       if (!device.webgpu) throw new AppPortError("writing.UNAVAILABLE", `This device cannot run local models: ${device.reasons.join(" ")}`, { details: { reason: "unsupported" } });
       loadController?.abort();
@@ -194,10 +217,6 @@ const modelCapabilities: AnyCapability[] = [
   }),
 ];
 
-async function vendoredList(): Promise<string[]> {
-  return fetch(chrome.runtime.getURL("models/libs.json")).then((r) => (r.ok ? r.json().then((j: Record<string, string>) => Object.keys(j)) : []), () => []);
-}
-
 const application = createWritingApplication({
   service,
   ai: () => ({ enabled: settings.aiEnabled, locality: "on-device", ready: generator.describe().ready }),
@@ -229,8 +248,8 @@ function identityFor(sender: chrome.runtime.MessageSender): Identity | null {
   const ours = sender.origin === new URL(chrome.runtime.getURL("")).origin;
   if (ours && url.startsWith(chrome.runtime.getURL("options.html"))) return session("extension:settings", [...BASE, ...ai, ADMIN]);
   if (ours && url.startsWith(chrome.runtime.getURL("popup.html"))) return session("extension:popup", [WRITING_PERMISSIONS.check, WRITING_PERMISSIONS.analyze]);
-  if (sender.tab && /^https?:/.test(url)) {
-    const origin = sender.origin ?? new URL(url).origin;
+  const origin = pageOrigin(sender);
+  if (origin) {
     const allowed = settings.enabled && !settings.pausedSites.includes(origin);
     return session(`page:${origin}`, allowed ? [...BASE, ...ai] : []);
   }

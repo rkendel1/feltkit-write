@@ -2,8 +2,13 @@
  * Builds the extension into dist/ (or --out). Options:
  *   --test               test build: open shadow root and a metrics hook for browser tests (never shipped)
  *   --grant-hosts        grant all http(s) hosts at install (test builds; release builds ask per site)
- *   --vendor-model-libs  bundle the WebGPU model libraries for the catalog, verified against model-libs.lock.json
- *   --update-lock        record hashes for libraries not yet in the lock file
+ *   --update-lock        record hashes for model libraries not yet in model-libs.lock.json (after reviewing them)
+ *   --dev-remote-model-libs
+ *                        development only: do not package model libraries; WebLLM fetches them from GitHub at
+ *                        load time. Such a build contains remotely loaded code and must never be distributed.
+ *
+ * Every other build packages the WebGPU model libraries (WASM) for the whole catalog, verified against
+ * model-libs.lock.json, and the host refuses any model whose library is not packaged.
  */
 import { build, type Plugin } from "esbuild";
 import { createHash } from "node:crypto";
@@ -19,6 +24,7 @@ const flag = (name: string) => args.includes(name);
 const outArg = args.indexOf("--out");
 const OUT = resolve(ROOT, outArg >= 0 ? args[outArg + 1]! : "dist");
 const TEST = flag("--test") || flag("--grant-hosts");
+const REMOTE_MODEL_LIBS = flag("--dev-remote-model-libs");
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version as string;
 const require = createRequire(import.meta.url);
 
@@ -30,6 +36,10 @@ mkdirSync(OUT, { recursive: true });
 const browserShims: Plugin = {
   name: "browser-shims",
   setup(b) {
+    // @feltdb/core's Node-side storage backend dynamically imports a wasm-bindgen module. It is unreachable in
+    // the extension, but esbuild would still emit it as a chunk: replace it so no unused WASM loader ships.
+    b.onResolve({ filter: /feltdb_wasm\.js$/ }, () => ({ path: "feltdb-wasm-stub", namespace: "shim" }));
+    b.onLoad({ filter: /^feltdb-wasm-stub$/, namespace: "shim" }, () => ({ contents: "export default function init() { throw new Error('FeltDB WASM is not available in FeltKit Write'); }", loader: "js" }));
     b.onResolve({ filter: /^(node:)?crypto$/ }, () => ({ path: "crypto-shim", namespace: "shim" }));
     b.onLoad({ filter: /^crypto-shim$/, namespace: "shim" }, () => ({ contents: "export const randomUUID = () => globalThis.crypto.randomUUID();\nexport default { randomUUID };", loader: "js" }));
   },
@@ -42,7 +52,7 @@ const common = {
   sourcemap: false,
   minify: !TEST,
   legalComments: "linked" as const,
-  define: { __TEST__: JSON.stringify(TEST), "process.env.NODE_ENV": '"production"' },
+  define: { __TEST__: JSON.stringify(TEST), __REMOTE_MODEL_LIBS__: JSON.stringify(REMOTE_MODEL_LIBS), "process.env.NODE_ENV": '"production"' },
   external: ["node:*", "fs", "path", "os", "url", "child_process", "module", "worker_threads", "perf_hooks"],
   plugins: [browserShims],
   logLevel: "warning" as const,
@@ -105,7 +115,7 @@ for (const s of [16, 32, 48, 128]) {
 }
 
 // ---- model libraries (WebGPU WASM): bundled, hash-pinned ---------------------------------------------------------
-if (flag("--vendor-model-libs")) {
+if (!REMOTE_MODEL_LIBS) {
   const { WEBLLM_CATALOG } = await import("@feltkit-write/inference/webllm");
   const { prebuiltAppConfig } = await import("@mlc-ai/web-llm");
   const lockPath = join(ROOT, "model-libs.lock.json");
@@ -146,7 +156,7 @@ const manifest = {
   name: "FeltKit Write",
   version: VERSION,
   description: "Local-first writing assistant: spelling, grammar, clarity and tone, checked in your browser. Optional on-device AI.",
-  minimum_chrome_version: "116",
+  minimum_chrome_version: "119", // scripting.registerContentScripts matchOriginAsFallback
   permissions: ["storage", "offscreen", "scripting", "contextMenus", "activeTab"],
   // No site access at install: the person grants sites one at a time (or all, explicitly).
   optional_host_permissions: ["https://*/*", "http://*/*"],

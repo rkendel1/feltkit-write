@@ -4,8 +4,9 @@
  * the local fixture server; real-site tests opt in separately.
  */
 import { execFileSync } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { connect as tcpConnect, type Socket } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -38,6 +39,30 @@ export interface FixtureServer {
   close(): Promise<void>;
 }
 
+const CONTENT_TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
+
+/** Real editors (pinned npm versions, see package.json) bundled into fixtures/editors/build. Not committed, not shipped. */
+export const EDITORS = ["quill", "ckeditor5", "prosemirror", "tinymce"] as const;
+export async function buildEditors(): Promise<void> {
+  const dir = join(FIXTURES, "editors");
+  const out = join(dir, "build");
+  mkdirSync(out, { recursive: true });
+  const esbuild = await import("esbuild");
+  await esbuild.build({
+    entryPoints: EDITORS.map((e) => join(dir, `${e}.ts`)),
+    outdir: out,
+    bundle: true,
+    format: "esm",
+    target: "es2022",
+    minify: false,
+    logLevel: "error",
+    loader: { ".svg": "text", ".woff2": "file" },
+  });
+  // TinyMCE fetches its theme, skin and models from base_url: serve the installed package as-is.
+  const tiny = join(out, "tinymce");
+  if (!existsSync(tiny)) symlinkSync(dirname(require.resolve("tinymce/package.json")), tiny);
+}
+
 export async function serveFixtures(): Promise<FixtureServer> {
   const requests: FixtureServer["requests"] = [];
   const server: Server = createServer((req, res) => {
@@ -50,7 +75,7 @@ export async function serveFixtures(): Promise<FixtureServer> {
         res.writeHead(404).end();
         return;
       }
-      res.writeHead(200, { "content-type": extname(file) === ".html" ? "text/html; charset=utf-8" : "application/octet-stream" });
+      res.writeHead(200, { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream" });
       createReadStream(file).pipe(res);
     });
   });
@@ -76,6 +101,8 @@ export interface LaunchOptions {
   webgpu?: boolean;
   /** Route every non-loopback connection from every browser context (pages, service worker, offscreen document) here. */
   proxy?: string;
+  /** Write a Chromium NetLog (every URL requested by every context, including workers) to this file. */
+  netLog?: string;
 }
 
 /**
@@ -103,9 +130,75 @@ export async function launchBare(opts: { proxy: string }): Promise<BrowserContex
   return chromium.launchPersistentContext(dir, { channel: "chromium", headless: true, args: proxyArgs(opts.proxy), viewport: { width: 1280, height: 800 } });
 }
 
-function proxyArgs(proxy: string): string[] {
+export function proxyArgs(proxy: string): string[] {
   // Chromium's own background traffic (component updates, account checks) is not the extension's; switch it off.
   return [`--proxy-server=${proxy}`, "--disable-component-update", "--disable-background-networking", "--disable-sync", "--no-pings"];
+}
+
+/**
+ * A proxy that forwards only allowed hosts and refuses the rest, recording every attempt. Allowed connections
+ * are chained through the machine's own HTTPS proxy when there is one. Used to show what an extension context
+ * actually needs from the network: refusing code hosts (GitHub, CDNs) while allowing model weights.
+ */
+export async function filteringProxy(allow: (host: string) => boolean): Promise<{ url: string; attempts: { host: string; allowed: boolean }[]; close(): Promise<void> }> {
+  const attempts: { host: string; allowed: boolean }[] = [];
+  const upstream = process.env.HTTPS_PROXY ?? process.env.https_proxy;
+  const sockets = new Set<Socket>();
+  const server = createServer((req, res) => {
+    attempts.push({ host: `${req.method} ${req.url}`, allowed: false });
+    res.writeHead(403).end();
+  });
+  server.on("connect", (req, client: Socket, head) => {
+    sockets.add(client);
+    const target = req.url ?? "";
+    const host = target.replace(/:\d+$/, "");
+    const allowed = allow(host);
+    attempts.push({ host: target, allowed });
+    if (!allowed) {
+      client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return;
+    }
+    const fail = () => client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+    if (!upstream) {
+      const [h, port] = target.split(":");
+      const out = tcpConnect(Number(port ?? 443), h!, () => {
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        out.write(head);
+        out.pipe(client).pipe(out);
+      });
+      sockets.add(out);
+      out.on("error", fail);
+      return;
+    }
+    const up = new URL(upstream);
+    const out = tcpConnect(Number(up.port), up.hostname, () => out.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+    sockets.add(out);
+    let buf = Buffer.alloc(0);
+    const onData = (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      const end = buf.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      out.off("data", onData);
+      if (!/^HTTP\/1\.[01] 200/.test(buf.subarray(0, end).toString())) return fail();
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (buf.length > end + 4) client.write(buf.subarray(end + 4));
+      out.write(head);
+      out.pipe(client).pipe(out);
+    };
+    out.on("data", onData);
+    out.on("error", fail);
+    client.on("error", () => out.destroy());
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    attempts,
+    close: () => {
+      for (const s of sockets) s.destroy();
+      return new Promise((r) => server.close(() => r()));
+    },
+  };
 }
 
 export async function launch(opts: LaunchOptions = {}): Promise<Launched> {
@@ -114,6 +207,7 @@ export async function launch(opts: LaunchOptions = {}): Promise<Launched> {
   const args = [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`];
   if (opts.webgpu) args.push("--enable-unsafe-webgpu");
   if (opts.proxy) args.push(...proxyArgs(opts.proxy));
+  if (opts.netLog) args.push(`--log-net-log=${opts.netLog}`, "--net-log-capture-mode=Default");
   const context = await chromium.launchPersistentContext(userDataDir, { channel: "chromium", headless: true, args, viewport: { width: 1280, height: 800 } });
   const requests: Launched["requests"] = [];
   context.on("request", (r) => requests.push({ url: r.url(), postData: r.postData(), resourceType: r.resourceType() }));
