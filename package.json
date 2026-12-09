@@ -15,7 +15,8 @@
     "inspect": "feltkit inspect",
     "typecheck": "tsc --noEmit",
     "quality": "node tests/engine/quality.ts all",
-    "extension": "feltkit target:browser-extension --surface sidepanel"
+    "extension": "feltkit target:browser-extension --surface sidepanel",
+    "e2e": "node tests/e2e/page.e2e.mjs"
   },
   "dependencies": {
     "@feltdb/feltkit": "^0.6.1",
@@ -30,6 +31,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "playwright": "1.63.0",
     "typescript": "7.0.2",
     "vite": "8.3.8"
   }

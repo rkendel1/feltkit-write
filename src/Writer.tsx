@@ -4,6 +4,7 @@ import { api } from "../feltkit/_generated/api";
 import { applySuggestion } from "../shared/engine/text";
 import type { RewriteGoal, Suggestion } from "../shared/engine/types";
 import { Settings } from "./Settings";
+import { PageAccess } from "./PageAccess";
 
 /** Checks run when typing pauses: a check is a query, and every keystroke would be one. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -83,6 +84,7 @@ export function Writer({ onError }: { onError: (e: unknown) => void }) {
         <button className={tab === "write" ? "" : "ghost"} onClick={() => setTab("write")}>Write</button>
         <button className={tab === "settings" ? "" : "ghost"} onClick={() => setTab("settings")}>Settings</button>
       </nav>
+      <PageAccess onError={onError} />
       {tab === "settings" ? (
         <Settings onError={onError} />
       ) : (

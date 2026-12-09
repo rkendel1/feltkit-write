@@ -13,7 +13,11 @@ guarantees are FeltKit's (`node_modules/@feltdb/feltkit/docs/GUARANTEES.md`, `SE
 | What a model rewrite leaves behind | FeltKit records each generation (provider, model, timings, bounded output; the input as a digest) in FeltDB. This is disclosed in Settings. |
 | Validated input | Argument and output schemas on every capability; text capped at 100,000 characters (rewrites at 20,000). |
 | No unsafe HTML | React renders all text; there is no `dangerouslySetInnerHTML`. |
-| Extension | Generated and verified by FeltKit: `storage` and `sidePanel`, one host permission, `script-src 'self'`, no content scripts, session in `TRUSTED_CONTEXTS` storage. |
+| Extension | Generated and verified by FeltKit: `storage`, `sidePanel`, `scripting`, `activeTab`; one host permission at install; `script-src 'self'`; session in `TRUSTED_CONTEXTS` storage. |
+| In-page checking only where allowed | The page script runs only on sites the person allowed from the side panel (Chrome's optional host permissions), never on the instance. Removing a site withdraws the permission and unregisters the script. |
+| Pages never hold the session | The page script calls capabilities through the extension's service worker, which accepts only this extension's own scripts and only capability names. The page gets the result or an error code. |
+| What the page script reads | The focused textarea or contenteditable field, sent to `writing.check` (a query: not stored). Never `<input>` fields (so never passwords) and never read-only fields. Gmail: the compose body only. |
+| No unsafe HTML in pages | Underlines and the card are built with DOM APIs and `textContent` in a shadow root; there is no `innerHTML`. Text changes only when the person clicks Apply. |
 
 Not reviewed: production deployment (TLS, reverse proxy, operator access), which is outside this app (FeltKit
 docs/PATH-TO-PRODUCTION.md).

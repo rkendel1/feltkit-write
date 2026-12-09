@@ -15,5 +15,5 @@
     "erasableSyntaxOnly": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "feltkit", "shared", "tests", "vite.config.ts"]
+  "include": ["src", "feltkit", "shared", "tests", "extension", "vite.config.ts"]
 }
