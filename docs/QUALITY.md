@@ -1,8 +1,8 @@
 # Writing quality
 
 How well the deterministic checker (spelling, grammar, punctuation) does on labeled text, and what changed
-in this phase. The scores come from `node packages/engine/test/quality.ts [dev|holdout|all] --verbose` and are
-enforced by `packages/engine/test/quality.test.ts`.
+in this phase. The scores come from `node tests/engine/quality.ts [dev|holdout|all] --verbose` and are
+enforced by `tests/engine/quality.test.ts`.
 
 ## The corpus, and how far to trust it
 
@@ -46,7 +46,7 @@ positives fell about tenfold, while recall rose slightly.
 
 ## What changed
 
-**Spelling** (`packages/engine/src/rules/spelling.ts`, `src/vocabulary.ts`):
+**Spelling** (`shared/engine/rules/spelling.ts`, `shared/engine/vocabulary.ts`):
 
 - **Vocabulary packs.** Business ("onboarded", "learnings", "roadmap"), technical ("async", "linter", "rebase",
   "env") and informal ("btw", "lol", "tbh"). Each pack lists real words of its domain that Hunspell en_US
@@ -70,7 +70,7 @@ positives fell about tenfold, while recall rose slightly.
   real word ("forcast" is for + cast, but "forecast" is one vowel away).
 - **Explanations** name the kind of slip: swapped letters, missing letter, doubled letter, apostrophe.
 
-**Grammar** (`packages/engine/src/rules/grammar.ts`):
+**Grammar** (`shared/engine/rules/grammar.ts`):
 
 - **Confusables, only in contexts where the intended word is unambiguous:**
   - then/than after a comparative ("higher then expected");

@@ -1,9 +1,12 @@
 node_modules/
 dist/
-.cache/
-*.log
-test-results/
-apps/extension/vendor/
-dist-test/
-tests/browser/fixtures/editors/build/
-tests/browser/fixtures/webllm/build/
+.feltkit/
+.feltkit-platform/
+# Credentials and local deployment state: environment files (FELTKIT_*, FELTDB_* keys), and what
+# `feltdb init-managed` / `feltdb managed keys` write if this app later moves to Managed FeltDB.
+# Never commit.
+.env
+.env.*
+!.env.example
+.feltdb/
+*.app/
