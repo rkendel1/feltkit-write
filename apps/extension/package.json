@@ -1,0 +1,20 @@
+{
+  "name": "@feltkit-write/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FeltKit Write for Chromium browsers (Manifest V3).",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "build:test": "node scripts/build.ts --out dist-test --grant-hosts"
+  },
+  "dependencies": {
+    "@appport/client": "1.2.0",
+    "@appport/protocol": "1.8.0",
+    "@appport/server": "1.5.1",
+    "@feltkit-write/capability": "0.1.0",
+    "@feltkit-write/engine": "0.1.0",
+    "@feltkit-write/inference": "0.1.0",
+    "@feltkit-write/profile": "0.1.0"
+  }
+}

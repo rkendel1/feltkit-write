@@ -4,3 +4,4 @@ dist/
 *.log
 test-results/
 apps/extension/vendor/
+dist-test/
