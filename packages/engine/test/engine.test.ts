@@ -46,6 +46,8 @@ test("grammar: articles, pronoun I, agreement, repeated words, set phrases", asy
   assert.deepEqual(await fixes("Does she have a plan? If they were late, fine."), []);
   assert.deepEqual(await fixes("We need to to go."), [["to to", "to"]]);
   assert.deepEqual(await fixes("He said that that was fine."), []);
+  assert.deepEqual(await fixes("This is is a test."), [["is is", "is"]]);
+  assert.deepEqual(await fixes("What it is is a test. All it is is noise."), []);
   assert.deepEqual(await fixes("I could of gone. It's own goal. More then that."), [["could of", "could have"], ["It's own", "Its own"], ["More then", "More than"]]);
 });
 

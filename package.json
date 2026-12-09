@@ -23,6 +23,7 @@
     "@types/node": "^24.0.0",
     "@types/nspell": "^2.1.6",
     "esbuild": "0.28.2",
+    "playwright": "1.63.0",
     "typescript": "7.0.2"
   }
 }

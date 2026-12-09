@@ -331,11 +331,20 @@ export class FieldController {
 
   /** "Fix clear errors": applies confident spelling/grammar/punctuation fixes, last first, each verified. */
   applyMany(items: Placed[]): void {
+    // The person's caret/selection, mapped through every replacement. Back-to-front keeps earlier ranges valid.
+    let sel = this.adapter.getSelection();
     for (const p of [...items].sort((a, b) => b.range.start - a.range.start)) {
       const text = this.adapter.getText();
-      if (text.slice(p.range.start, p.range.end) !== p.s.original) continue;
-      if (this.adapter.replace(p.range, p.s.replacement!)) metrics.applied++;
+      if (text.slice(p.range.start, p.range.end) !== p.s.original) {
+        metrics.stale++;
+        continue;
+      }
+      if (!this.adapter.replace(p.range, p.s.replacement!)) continue;
+      metrics.applied++;
+      const delta = p.s.replacement!.length - (p.range.end - p.range.start);
+      if (sel) sel = { start: mapOffset(sel.start, p.range, delta), end: mapOffset(sel.end, p.range, delta) };
     }
+    if (sel) this.adapter.setSelection(sel);
     this.#ui.closePopup();
     this.onInput();
   }

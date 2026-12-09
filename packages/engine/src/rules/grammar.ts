@@ -3,7 +3,7 @@ import { make, phrasePattern, type Rule, type RuleContext } from "./context.ts";
 import type { Suggestion } from "../types.ts";
 
 /** Doubled words that are grammatical ("that that", "had had"). */
-const LEGIT_DOUBLES = new Set(["that", "had", "is", "do", "can", "bye", "no", "so", "very", "really", "far", "ha", "la", "knock", "blah", "tut", "chop", "yada", "murmur", "pom"]);
+const LEGIT_DOUBLES = new Set(["that", "had", "do", "can", "bye", "no", "so", "very", "really", "far", "ha", "la", "knock", "blah", "tut", "chop", "yada", "murmur", "pom"]);
 
 const repeatedWord: Rule = {
   id: "grammar.repeated-word",
@@ -14,6 +14,8 @@ const repeatedWord: Rule = {
       const a = ctx.tokens[i - 1]!;
       const b = ctx.tokens[i]!;
       if (a.text.toLowerCase() !== b.text.toLowerCase() || LEGIT_DOUBLES.has(b.text.toLowerCase())) continue;
+      // "What it is is…", "All it is is…" are grammatical; "This is is…" is a typo.
+      if (b.text.toLowerCase() === "is" && /^(?:what|all)$/i.test(ctx.tokens[i - 3]?.text ?? "")) continue;
       const between = ctx.text.slice(a.end, b.start);
       if (!/^[ \t]+$/.test(between)) continue;
       out.push(make({ rule: this.id, category: "grammar", range: { start: a.start, end: b.end }, text: ctx.text, replacement: a.text, explanation: `"${b.text}" is repeated.`, confidence: 0.95 }));

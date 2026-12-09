@@ -110,7 +110,8 @@ function main(): void {
   });
 
   if (__TEST__) {
-    // Test builds only: expose timings (never text) to the page for browser tests.
+    // Test builds only: expose a readiness marker and timings (never text) to the page for browser tests.
+    document.documentElement.dataset.feltkitWriteReady = "1";
     addEventListener("feltkit-write:metrics", () => {
       document.documentElement.dataset.feltkitWriteMetrics = JSON.stringify(metrics);
     });

@@ -24,7 +24,10 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<s
 
 const CSS = `
 :host { all: initial; }
-* { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+* { box-sizing: border-box; }
+.badge, .card, .panel { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+/* The measuring mirror must lay text out exactly like the page field: its spans inherit everything. */
+.layer span { font: inherit; letter-spacing: inherit; word-spacing: inherit; }
 .layer { position: fixed; inset: 0; pointer-events: none; overflow: visible; }
 .u { position: fixed; height: 2px; border-radius: 1px; pointer-events: none; }
 .u.correction { background: var(--c); }

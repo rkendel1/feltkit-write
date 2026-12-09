@@ -5,6 +5,7 @@
  */
 import { defineCapability, type AnyCapability } from "@appport/core";
 import { createServer, type Identity } from "@appport/server";
+import { AppPortError } from "@appport/protocol";
 import { s } from "@appport/schema";
 import { CancellationRegistry, createWritingApplication, WRITING_PERMISSIONS, type AuditRecord } from "@feltkit-write/capability";
 import { createAIRewriter, createDeterministicRewriter, createRulesEngine, fingerprint, WritingService, type WritingEngine } from "@feltkit-write/engine";
@@ -118,6 +119,9 @@ const modelCapabilities: AnyCapability[] = [
     output: s.object({ started: s.boolean() }),
     handler: async ({ modelId }) => {
       const p = await provider();
+      // Refuse up front rather than report a start that can only fail.
+      const device = await p.assess();
+      if (!device.webgpu) throw new AppPortError("writing.UNAVAILABLE", `This device cannot run local models: ${device.reasons.join(" ")}`, { details: { reason: "unsupported" } });
       loadController?.abort();
       const controller = new AbortController();
       loadController = controller;
@@ -221,8 +225,10 @@ function identityFor(sender: chrome.runtime.MessageSender): Identity | null {
     return { principal, session: { id: `session:${id}`, applicationId: "com.feltkit.write", createdAt: new Date().toISOString(), permissions, principal } };
   };
   const url = sender.url ?? "";
-  if (!sender.tab && url.startsWith(chrome.runtime.getURL("options.html"))) return session("extension:settings", [...BASE, ...ai, ADMIN]);
-  if (!sender.tab && url.startsWith(chrome.runtime.getURL("popup.html"))) return session("extension:popup", [WRITING_PERMISSIONS.check, WRITING_PERMISSIONS.analyze]);
+  // Extension pages can run in a tab (Settings always does): recognize them by origin and URL, not by `sender.tab`.
+  const ours = sender.origin === new URL(chrome.runtime.getURL("")).origin;
+  if (ours && url.startsWith(chrome.runtime.getURL("options.html"))) return session("extension:settings", [...BASE, ...ai, ADMIN]);
+  if (ours && url.startsWith(chrome.runtime.getURL("popup.html"))) return session("extension:popup", [WRITING_PERMISSIONS.check, WRITING_PERMISSIONS.analyze]);
   if (sender.tab && /^https?:/.test(url)) {
     const origin = sender.origin ?? new URL(url).origin;
     const allowed = settings.enabled && !settings.pausedSites.includes(origin);

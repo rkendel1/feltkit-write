@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dynamic fixture</title>
+<style>body{font:16px/1.5 sans-serif;padding:24px} textarea,[contenteditable]{width:500px;min-height:80px;border:1px solid #888;padding:6px;display:block;margin:8px 0}</style></head>
+<body><h1>Dynamic</h1><button id="add" type="button">Add field</button><div id="slot"></div><div id="shadow-host"></div>
+<script>
+document.getElementById('add').onclick = () => {
+  const ta = document.createElement('textarea'); ta.id = 'late'; document.getElementById('slot').append(ta);
+};
+const root = document.getElementById('shadow-host').attachShadow({ mode: 'open' });
+const ce = document.createElement('div'); ce.id = 'shadow-ce'; ce.contentEditable = 'true';
+ce.style.cssText = 'width:500px;min-height:80px;border:1px solid #888;padding:6px;font:16px/1.5 sans-serif';
+root.append(ce);
+// A framework-style controlled textarea: state is the source of truth and the DOM is re-rendered from it.
+const state = { value: '' };
+const ctl = document.createElement('textarea'); ctl.id = 'controlled'; document.body.append(ctl);
+ctl.addEventListener('input', (e) => { state.value = e.target.value; queueMicrotask(() => { if (ctl.value !== state.value) ctl.value = state.value; }); });
+window.__controlledState = state;
+</script></body></html>

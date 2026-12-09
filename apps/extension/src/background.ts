@@ -99,7 +99,10 @@ chrome.runtime.onStartup.addListener(() => void syncContentScripts());
 
 // ---- messages ----------------------------------------------------------------------------------------------------
 
-const isExtensionPage = (sender: chrome.runtime.MessageSender, page: string) => !sender.tab && (sender.url ?? "").startsWith(chrome.runtime.getURL(page));
+// Extension pages may run in a tab (Settings always does), so `sender.tab` says nothing about who sent a message.
+// Our own pages are recognized by origin and URL, which a web page or content script cannot claim.
+const isExtensionPage = (sender: chrome.runtime.MessageSender, page: string) =>
+  sender.origin === new URL(chrome.runtime.getURL("")).origin && (sender.url ?? "").startsWith(chrome.runtime.getURL(page));
 const isOurPageScript = (sender: chrome.runtime.MessageSender) => Boolean(sender.tab) && /^https?:/.test(sender.url ?? "");
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
