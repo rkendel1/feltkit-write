@@ -86,17 +86,9 @@ try {
   const readiness: number[] = [];
   for (let i = 0; i < 10; i++) {
     const p = await l.context.newPage();
-    await p.addInitScript(() => {
-      new MutationObserver((_, obs) => {
-        if (document.documentElement.dataset.feltkitWriteReady) {
-          (window as unknown as { __ready: number }).__ready = performance.now();
-          obs.disconnect();
-        }
-      }).observe(document.documentElement, { attributes: true });
-    });
     await p.goto(`${server.origin}/textarea.html`);
-    await p.waitForFunction(() => (window as unknown as { __ready?: number }).__ready);
-    readiness.push(await p.evaluate(() => (window as unknown as { __ready: number }).__ready));
+    await p.waitForFunction(() => document.documentElement.dataset.feltkitWriteReadyAt);
+    readiness.push(Number(await p.evaluate(() => document.documentElement.dataset.feltkitWriteReadyAt)));
     await p.close();
   }
   out.contentScriptReadyAfterNavigationMs = stats(readiness);
@@ -137,7 +129,8 @@ try {
 out.releaseBuildBytes = {
   total: dirBytes(EXT_RELEASE),
   loadedOnEveryPage: statSync(join(EXT_RELEASE, "content.js")).size,
-  modelRuntimeChunks: readdirSync(join(EXT_RELEASE, "chunks")).filter((f) => /webllm|lib-|wasm/i.test(f)).reduce((a, f) => a + statSync(join(EXT_RELEASE, "chunks", f)).size, 0),
+  // Loaded only when AI is turned on (dynamic import in the host / the model worker).
+  largestChunks: readdirSync(join(EXT_RELEASE, "chunks")).filter((f) => f.endsWith(".js")).map((f) => ({ f, bytes: statSync(join(EXT_RELEASE, "chunks", f)).size })).sort((a, b) => b.bytes - a.bytes).slice(0, 3),
   dictionary: dirBytes(join(EXT_RELEASE, "dict")),
 };
 

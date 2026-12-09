@@ -112,6 +112,7 @@ function main(): void {
   if (__TEST__) {
     // Test builds only: expose a readiness marker and timings (never text) to the page for browser tests.
     document.documentElement.dataset.feltkitWriteReady = "1";
+    document.documentElement.dataset.feltkitWriteReadyAt = String(Math.round(performance.now()));
     addEventListener("feltkit-write:metrics", () => {
       document.documentElement.dataset.feltkitWriteMetrics = JSON.stringify(metrics);
     });
