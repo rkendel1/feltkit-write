@@ -31,7 +31,20 @@ Open http://localhost:3000. In development you are signed in as a dev user. Past
 | `npx feltkit inspect` | The FeltDB state: collections, functions, capabilities |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run quality` | Detection and false-positive rates on the labelled corpus ([docs/QUALITY.md](docs/QUALITY.md)) |
-| `npm run extension` | `feltkit target:browser-extension`: the app as a Chrome side panel ([docs/INSTALL.md](docs/INSTALL.md)) |
+| `npm run extension` | `feltkit target:browser-extension`: the Chrome extension, side panel plus in-page checking ([docs/INSTALL.md](docs/INSTALL.md)) |
+| `npm run e2e` | The extension in Chromium against a local test page: underlines, Apply, Add to dictionary (needs `feltkit dev` running) |
+
+### Checking the text where you write
+
+The Chrome extension underlines problems in the field you are typing in on the sites you allow: Gmail's compose
+body, textareas, contenteditable editors. Click an underline to see the fix, then Apply, Ignore or Add to dictionary.
+Nothing runs on a site until you allow it: open the side panel and press **Check my writing on <site>**; Chrome asks
+for that one site. The same panel lists the allowed sites and removes them.
+
+**This needs a FeltKit release that is not out yet.** The in-page part uses FeltKit's extension page scripts
+(`extension/page.ts`, `@feltdb/feltkit/extension`), added in a pull request to FeltKit. Until it is released,
+`npm run typecheck` fails on `extension/` and the extension builds with the side panel only. To try it now, build
+FeltKit from that branch and install it with `npm install --no-save <path to the packed tarball>`.
 
 ### AI rewrites (optional)
 
@@ -53,4 +66,6 @@ Or choose a model in Studio → Models. Then turn on "Use a model for rewrites" 
 | `shared/profile.ts` | The preference shape and defaults the rules read |
 | `src/` | React frontend on `@feltdb/feltkit/react` |
 | `tests/` | `feltkit test` suites and the labelled corpus |
-| `extension/identity.json` | The stable extension ID FeltKit generated (committed, as FeltKit asks) |
+| `extension/identity.json` | The stable extension ID FeltKit generated. FeltKit asks for it to be committed, so the ID survives rebuilds |
+| `extension/page.ts`, `extension/page/` | The page script FeltKit bundles into the extension: it finds the field you write in (`adapters.ts`), calls `writing.check` and `dictionary.add` through FeltKit, and draws the underlines and the card (`ui.ts`) |
+| `dist/` | Build output, not in git: `dist/client` from `feltkit build`, `dist/extension` and the Web Store zip from `npm run extension`. Delete it at any time |

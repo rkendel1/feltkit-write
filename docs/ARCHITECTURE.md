@@ -12,8 +12,27 @@ the writing rules, the capabilities that expose them, and the screens.
 | Model selection, credential custody, generation, streaming, cancellation, evidence | FeltKit `ctx.model` over AppPort Services Intelligence (`feltkit model set`, Studio → Models) |
 | Client, live queries, streamed actions | `@feltdb/feltkit/client`, `@feltdb/feltkit/react` |
 | Tests on a real FeltDB per test | `feltkit test`, `@feltdb/feltkit/testing` |
-| Browser extension | `feltkit target:browser-extension` (side panel) |
+| Browser extension | `feltkit target:browser-extension`: side panel, plus page scripts on the sites a person allows (permission, registration, relay of capability calls with the extension's session) |
 | Spelling, grammar, punctuation, style, tone rules; rewrite prompts; meaning check | **This repo**: `shared/engine` |
+| Finding the field being typed in, underlines, the card, applying a fix in place | **This repo**: `extension/page.ts`, `extension/page/` |
+
+## In the page
+
+FeltKit bundles `extension/page.ts` into the extension. The page script never calls the server itself. It calls
+`invoke("writing.check", …)` from `@feltdb/feltkit/extension`; the extension's service worker relays the call with
+the extension's session, so the page never holds a token, and the server's capability rules apply as they do for the
+side panel. It runs only on the sites the person allowed from the side panel (`pageAccess` in FeltKit), never on the
+FeltKit instance itself.
+
+- **Which fields:** textareas and contenteditable editors, with adapters for Quill, CKEditor 5, TinyMCE and
+  ProseMirror. Not `<input>` fields (so never passwords), read-only or disabled fields. Gmail: the compose body only
+  (not search, recipients or subject). Google Docs is unsupported: it draws text on a canvas.
+- **Fixes are applied only on a click**, through the editor's own input path so undo works. If the text changed
+  since the check, the fix is not applied.
+- **Ignore** is local to the page and forgotten when it reloads. **Add to dictionary** writes to the person's FeltDB
+  profile (`dictionary.add`).
+- **AI rewrites stay in the side panel.** They are FeltKit actions, and the page relay carries capabilities only.
+  The card's AI goals say so; Fix grammar and Make concise are deterministic and work in the page.
 
 ## Data
 
@@ -42,12 +61,8 @@ text is always a proposal, and the person accepts or discards it.
 
 ## What this version does not do
 
-- **No underlines inside other sites' editors.** FeltKit's extension target generates a side panel, popup or tab.
-  It has no content scripts ("nothing runs inside web pages", FeltKit docs/EXTENSION-HOSTS.md). The earlier
-  in-page integration (Quill, CKEditor 5, TinyMCE, ProseMirror, textarea and contenteditable adapters) was custom
-  extension code outside FeltKit and was removed. It is in git history before this change. Bringing it back
-  needs either a content-script surface in FeltKit's extension target or a separate extension that calls this
-  app's capabilities (`POST /appport` with a session). Either is a decision for the owner.
+- **No in-page checking with the FeltKit release this depends on (0.6.1).** It needs FeltKit's page scripts,
+  which are in a FeltKit pull request and not released.
 - **No on-device WebGPU inference.** See "The model".
 
 ## Evidence
@@ -61,8 +76,13 @@ Verified in this container (Linux x64, Node 26.15.0, Chromium from Playwright 1.
 | `npm run typecheck` | clean |
 | `npx feltkit dev` + Chromium (Playwright) | suggestions appear; Apply edits the text; a model rewrite with AI off is refused with the reason; with AI on and `feltkit model set --provider custom` pointed at a loopback OpenAI-compatible **test fixture**, the action streamed a proposal that changed the text only on Accept; no console errors |
 | `npx feltkit target:browser-extension` | generated and self-verified; loaded unpacked in Chromium; the side panel signed in to the local instance and returned suggestions |
+| `npm run e2e` (FeltKit built from the page-scripts branch) | three runs in a row pass. The extension, loaded in Chromium, registered its page script for the allowed test site only (not the instance). On a local test page it underlined errors in a textarea and a contenteditable field; the card opened, and Apply fixed the text in place ("recieve" → "receive"). Add to dictionary wrote the word to the person's FeltDB profile, and the side panel's Settings showed it; the test then removes it |
 
 Not verified:
+- Chrome's own permission prompt: automation cannot press it, so the test grants the test site in a test copy of
+  the manifest. The button that asks is in the side panel;
+- Gmail, Outlook or Slack signed in. Those adapters are written from their DOM, not checked against a live account;
+- Chrome, Edge or Brave as installed by a person (only Playwright's Chromium);
 - a real model (Ollama, llama.cpp or a hosted provider): only the loopback fixture was used;
 - `feltkit deploy` or a production environment;
 - account sign-up and sign-in (dev users only);

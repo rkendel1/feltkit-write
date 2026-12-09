@@ -149,3 +149,5 @@ button.ghost.signout { font-size: 14px; }
 .settings fieldset { border: none; padding: 0; margin: 8px 0; }
 .words { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .tone { margin-top: 12px; }
+.page-access { margin-bottom: 12px; padding: 10px 14px; }
+.page-access p { margin: 0 0 6px; }
