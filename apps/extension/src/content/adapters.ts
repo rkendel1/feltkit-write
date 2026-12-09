@@ -11,8 +11,12 @@ export interface FieldAdapter {
   getText(): string;
   getSelection(): TextRange | null;
   setSelection(range: TextRange): void;
-  /** Replaces a span as if the person typed it (undoable, seen by the editor's own model). Returns false if it did not take. */
-  replace(range: TextRange, text: string): boolean;
+  /**
+   * Replaces a span as if the person typed it (undoable, seen by the editor's own model), waits for the editor
+   * to finish its own update, and verifies the field now holds exactly the expected text. False means the edit
+   * did not land as intended; callers must stop editing and tell the person.
+   */
+  replace(range: TextRange, text: string): Promise<boolean>;
   /** Viewport rectangles for each range. */
   rects(ranges: readonly TextRange[]): DOMRect[][];
   /** The visible area of the field, for clipping underlines. */
@@ -42,6 +46,27 @@ export function resolveEditable(target: EventTarget | null): HTMLElement | null 
   if (role === "combobox" || role === "searchbox") return null;
   if (site.exclude?.(el)) return null;
   return site.editorRoot?.(el) ?? el;
+}
+
+/** Lets the page's editor run its own update cycle (microtasks, a frame) before we look at the result. */
+const settle = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+/**
+ * Offers an edit to the page's editor as a cancelable `beforeinput` event. Chromium does not fire `beforeinput` for
+ * execCommand, and editors that build their model from `beforeinput` (Slate, for one) would otherwise never see
+ * our edit and later re-render over it. An editor that takes the event prevents its default and applies the edit
+ * through its own model. Returns whether it did.
+ */
+function offerToEditor(target: HTMLElement, text: string): boolean {
+  const event = new InputEvent("beforeinput", {
+    inputType: text === "" ? "deleteContentBackward" : "insertText",
+    data: text === "" ? null : text,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 function insertText(text: string): boolean {
@@ -82,17 +107,19 @@ export class TextareaAdapter implements FieldAdapter {
     this.element.setSelectionRange(r.start, r.end);
   }
 
-  replace(r: TextRange, text: string): boolean {
+  async replace(r: TextRange, text: string): Promise<boolean> {
     const el = this.element;
-    const expected = el.value.slice(0, r.start) + text + el.value.slice(r.end);
+    const before = el.value;
+    const expected = before.slice(0, r.start) + text + before.slice(r.end);
     if (document.activeElement !== el) el.focus({ preventScroll: true });
     el.setSelectionRange(r.start, r.end);
-    if (insertText(text) && el.value === expected) return true;
-    if (el.value !== expected) {
+    const handled = insertText(text);
+    if (!handled && el.value === before) {
       // Fallback for pages where execCommand is blocked: native edit + an input event for frameworks.
       el.setRangeText(text, r.start, r.end, "end");
       el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
     }
+    await settle();
     return el.value === expected;
   }
 
@@ -324,14 +351,22 @@ export class ContentEditableAdapter implements FieldAdapter {
     if (!range || !sel) return;
     sel.removeAllRanges();
     sel.addRange(range);
+    // Editors such as Lexical learn about selection changes from this (normally asynchronous) event. Without it
+    // they would apply our next edit at their stale caret.
+    document.dispatchEvent(new Event("selectionchange"));
   }
 
-  replace(r: TextRange, text: string): boolean {
+  async replace(r: TextRange, text: string): Promise<boolean> {
     const before = this.#modelNow().text;
     const expected = before.slice(0, r.start) + text + before.slice(r.end);
     if (document.activeElement !== this.element && !this.element.contains(document.activeElement)) this.element.focus({ preventScroll: true });
     this.setSelection(r);
-    insertText(text);
+    await settle();
+    // The editor may have re-rendered while settling: only edit if the text is still what we planned against.
+    if (this.#modelNow().text !== before) return false;
+    this.setSelection(r);
+    if (!offerToEditor(this.element, text)) insertText(text);
+    await settle();
     const after = this.#modelNow().text;
     // Editors may normalize whitespace around the edit; compare ignoring that.
     const norm = (s: string) => s.replace(/\s+/g, " ").trim();

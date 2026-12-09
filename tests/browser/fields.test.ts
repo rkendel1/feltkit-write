@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { buildExtension, launch, metrics, OVERLAY, openCardFor, openFixture, serveFixtures, textRect, underlines, waitForUnderlines, type FixtureServer, type Launched } from "./harness.ts";
+import { buildExtension, editsDone, launch, metrics, OVERLAY, openCardFor, openFixture, serveFixtures, textRect, underlines, waitForUnderlines, type FixtureServer, type Launched } from "./harness.ts";
 
 let server: FixtureServer;
 let l: Launched;
@@ -47,6 +47,7 @@ describe("textarea", () => {
     const card = page.locator(`${OVERLAY} .card`);
     assert.match(await card.innerText(), /spelling/i);
     await card.locator('[data-action="apply"]', { hasText: "receive" }).first().click();
+    await editsDone(page);
     assert.equal(await page.inputValue("#ta"), "i receive teh files tomorow and it is a apple.");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "ta");
     // The edit went through the browser's editing pipeline, so the page's own undo reverts it.
@@ -67,6 +68,8 @@ describe("textarea", () => {
     const fix = page.locator(`${OVERLAY} .panel [data-action="fix-clear"]`);
     await fix.waitFor();
     await fix.click();
+    await editsDone(page);
+    await page.waitForFunction(() => !/recieve|tomorow|teh| a apple/.test((document.getElementById("ta") as HTMLTextAreaElement).value));
     const value = await page.inputValue("#ta");
     assert.match(value, /^I receive the files tomorrow and it is an apple\.$/);
     const sel = await page.evaluate(() => {
@@ -127,6 +130,7 @@ describe("contenteditable", () => {
     await waitForUnderlines(page, (u) => u.length >= 2);
     await openCardFor(page, "#ce", "tset");
     await page.locator(`${OVERLAY} .card [data-action="apply"]`, { hasText: "test" }).first().click();
+    await editsDone(page);
     assert.equal(await page.locator("#ce").innerText(), "This is is a test of the editor.");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "ce");
     await page.close();
@@ -153,6 +157,8 @@ describe("contenteditable", () => {
     });
     await page.locator(`${OVERLAY} .badge`).click();
     await page.locator(`${OVERLAY} .panel [data-action="fix-clear"]`).click();
+    await editsDone(page);
+    await page.waitForFunction(() => !/recieve|tomorow/.test(document.getElementById("body")!.textContent!));
     const after = await page.evaluate(() => document.getElementById("body")!.innerHTML);
     // Only the words changed: same lines, same chip element.
     assert.equal(after, before.replace("and i will recieve the files tomorow", "and I will receive the files tomorrow"));
@@ -184,6 +190,7 @@ describe("dynamic pages", () => {
     await waitForUnderlines(page, (u) => u.length === 1);
     await page.locator(`${OVERLAY} .badge`).click();
     await page.locator(`${OVERLAY} .panel [data-action="fix-clear"]`).click();
+    await editsDone(page);
     assert.equal(await page.locator("#shadow-ce").innerText(), "We receive it.");
     await page.close();
   });
@@ -195,6 +202,7 @@ describe("dynamic pages", () => {
     await waitForUnderlines(page, (u) => u.length === 1);
     await page.locator(`${OVERLAY} .badge`).click();
     await page.locator(`${OVERLAY} .panel [data-action="fix-clear"]`).click();
+    await editsDone(page);
     assert.equal(await page.inputValue("#controlled"), "We receive it.");
     assert.equal(await page.evaluate(() => (window as unknown as { __controlledState: { value: string } }).__controlledState.value), "We receive it.");
     await page.close();
@@ -209,8 +217,26 @@ describe("dynamic pages", () => {
     // The page rewrites the field (as an app might) while the card is open.
     await page.evaluate(() => ((document.getElementById("ta") as HTMLTextAreaElement).value = "Completely different."));
     await page.locator(`${OVERLAY} .card [data-action="apply"]`).first().click();
+    await editsDone(page);
     assert.equal(await page.inputValue("#ta"), "Completely different.");
     assert.equal((await metrics(page)).stale, 1);
+    await page.close();
+  });
+
+  test("when a page's editor does not take an edit as intended, FeltKit Write stops and says so", async () => {
+    const page = await openFixture(l, server, "misapplying-editor.html");
+    await page.click("#ed");
+    await page.keyboard.type("We recieve teh files tomorow.");
+    await waitForUnderlines(page, (u) => u.length === 3);
+    const typed = await page.locator("#ed").innerText();
+    assert.equal(typed, "We recieve teh files tomorow.");
+    await page.locator(`${OVERLAY} .badge`).click();
+    await page.locator(`${OVERLAY} .panel [data-action="fix-clear"]`).click();
+    await editsDone(page);
+    await page.locator(`${OVERLAY} [data-role="edit-failed"]`).waitFor();
+    const m = await metrics(page);
+    assert.equal(m.failed, 1);
+    assert.equal(m.applied, 0, "no further edits after the first one went wrong");
     await page.close();
   });
 

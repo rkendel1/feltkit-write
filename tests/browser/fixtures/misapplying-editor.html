@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Misapplying editor fixture</title>
+<style>body{font:16px/1.5 sans-serif;padding:24px} #ed{width:600px;min-height:100px;border:1px solid #888;padding:8px}</style></head>
+<body><h1>An editor that misplaces programmatic insertions</h1>
+<!-- Like an editor whose model tracks the caret lazily: it intercepts inserts and applies them at the end of the
+     text instead of at the selection. Typing at the end looks normal; edits elsewhere land in the wrong place. -->
+<div id="ed" contenteditable="true"></div>
+<script>
+const ed = document.getElementById('ed');
+ed.addEventListener('beforeinput', (e) => {
+  if (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText') return;
+  e.preventDefault();
+  const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+  ed.textContent = ed.textContent + text;
+  const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+});
+</script></body></html>

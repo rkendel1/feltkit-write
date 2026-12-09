@@ -230,7 +230,7 @@ export async function openCardFor(page: Page, selector: string, word: string): P
   await page.locator(`${OVERLAY} .card`).waitFor({ timeout: 5000 });
 }
 
-export async function metrics(page: Page): Promise<{ checks: number; checkMs: number[]; renders: number; applied: number; stale: number }> {
+export async function metrics(page: Page): Promise<{ checks: number; checkMs: number[]; renders: number; applied: number; stale: number; failed: number }> {
   return page.evaluate(() => {
     dispatchEvent(new Event("feltkit-write:metrics"));
     return JSON.parse(document.documentElement.dataset.feltkitWriteMetrics ?? "{}");
@@ -259,4 +259,23 @@ export async function callFromExtensionPage(l: Launched, pagePath: string, capab
 
 export async function settingsOf(l: Launched): Promise<Record<string, unknown>> {
   return (await l.worker.evaluate(() => chrome.storage.local.get("settings"))).settings as Record<string, unknown>;
+}
+
+/** Edits are applied asynchronously (each one is verified after the page's editor settles): wait until they stop. */
+export async function editsDone(page: Page, quietMs = 250, timeout = 5000): Promise<void> {
+  const key = async () => {
+    const m = await metrics(page);
+    return `${m.applied}/${m.failed}/${m.stale}`;
+  };
+  const deadline = Date.now() + timeout;
+  let last = await key();
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(50);
+    const k = await key();
+    if (k !== last) {
+      last = k;
+      since = Date.now();
+    } else if (Date.now() - since >= quietMs) return;
+  }
 }

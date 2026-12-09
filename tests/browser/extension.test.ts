@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import {
-  buildExtension, callFromExtensionPage, launchBare, recordingProxy, EXT_RELEASE, launch, OVERLAY, openCardFor, openFixture, serveFixtures, settingsOf, underlines, waitForUnderlines,
+  buildExtension, callFromExtensionPage, editsDone, launchBare, recordingProxy, EXT_RELEASE, launch, OVERLAY, openCardFor, openFixture, serveFixtures, settingsOf, underlines, waitForUnderlines,
   type FixtureServer, type Launched,
 } from "./harness.ts";
 
@@ -97,6 +97,7 @@ describe("AI is optional", () => {
       assert.equal(await proposal.innerText(), "To win, the result matters.");
       assert.equal(await page.inputValue("#ta"), "In order to win, the end result matters.", "a rewrite is only a proposal");
       await panel.locator('[data-action="replace"]').click();
+      await editsDone(page);
       assert.equal(await page.inputValue("#ta"), "To win, the result matters.");
       const metrics = (await callFromExtensionPage(l, "options.html", "writing.host.metrics", {})) as Reply;
       assert.equal(metrics.response?.output?.provider, null, "no model runtime loaded for deterministic rewrites");

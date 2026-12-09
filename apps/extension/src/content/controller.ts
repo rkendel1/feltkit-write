@@ -32,7 +32,7 @@ const GOAL_LABELS: [RewriteGoal, string][] = [
 ];
 
 /** Instrumentation for tests and benchmarks; holds timings only, never text. */
-export const metrics = { checks: 0, checkMs: [] as number[], renders: 0, applied: 0, stale: 0 };
+export const metrics = { checks: 0, checkMs: [] as number[], renders: 0, applied: 0, stale: 0, failed: 0 };
 
 export class FieldController {
   readonly adapter: FieldAdapter;
@@ -159,7 +159,7 @@ export class FieldController {
       h("div", { class: "head" }, h("span", { class: "cat", text: s.category })),
       h("div", {}, h("span", { class: "orig", text: s.original.trim() || "(space)" }),
         ...replacements.map((r, i) =>
-          h("button", { class: i ? "fix alt" : "fix", type: "button", "data-action": "apply", text: r === "" ? "Remove" : r.trim() === "" ? "(space)" : r, onclick: () => this.apply(p, r) }),
+          h("button", { class: i ? "fix alt" : "fix", type: "button", "data-action": "apply", text: r === "" ? "Remove" : r.trim() === "" ? "(space)" : r, onclick: () => void this.apply(p, r) }),
         )),
       h("div", { class: "why", text: s.explanation }),
       h("div", { class: "actions" },
@@ -175,28 +175,33 @@ export class FieldController {
   }
 
   /** Applies a replacement the person chose. Verifies the span, keeps the caret where it belongs. */
-  apply(p: Placed, replacement: string): boolean {
+  async apply(p: Placed, replacement: string): Promise<boolean> {
     const text = this.adapter.getText();
+    this.#ui.closePopup();
     if (text.slice(p.range.start, p.range.end) !== p.s.original) {
       metrics.stale++;
-      this.#ui.closePopup();
       this.onInput();
       return false;
     }
     const sel = this.adapter.getSelection();
-    const ok = this.adapter.replace(p.range, replacement);
-    this.#ui.closePopup();
+    const ok = await this.adapter.replace(p.range, replacement);
     if (ok) {
       metrics.applied++;
       const delta = replacement.length - (p.range.end - p.range.start);
-      if (sel) {
-        const start = mapOffset(sel.start, p.range, delta);
-        const end = mapOffset(sel.end, p.range, delta);
-        this.adapter.setSelection({ start, end });
-      }
+      if (sel) this.adapter.setSelection({ start: mapOffset(sel.start, p.range, delta), end: mapOffset(sel.end, p.range, delta) });
     }
-    this.onInput();
+    this.onInput(); // re-check the edited text (this also closes open cards, so report a failure after it)
+    if (!ok) this.#editFailed();
     return ok;
+  }
+
+  /** Tells the person an edit did not land as intended. Nothing more is edited after this. */
+  #editFailed(): void {
+    metrics.failed++;
+    this.#ui.popup("card", this.adapter.clipRect(), [
+      h("div", { class: "head" }, h("span", { class: "cat", text: "FeltKit Write" })),
+      h("div", { class: "warn", "data-role": "edit-failed", text: "This page's editor did not take the change as expected, so FeltKit Write stopped editing. Check the text; Ctrl+Z (⌘Z) undoes the last change." }),
+    ], () => undefined);
   }
 
   dismiss(p: Placed): void {
@@ -243,7 +248,7 @@ export class FieldController {
       h("div", { class: "head" }, h("strong", { text: "FeltKit Write" })),
       h("div", { class: "muted", text: this.#placed.length ? `${this.#placed.length} suggestion${this.#placed.length === 1 ? "" : "s"}` : "No issues found." }),
       list,
-      clear.length ? h("button", { class: "btn primary", type: "button", "data-action": "fix-clear", text: `Fix ${clear.length} clear error${clear.length === 1 ? "" : "s"}`, onclick: () => this.applyMany(clear) }) : null,
+      clear.length ? h("button", { class: "btn primary", type: "button", "data-action": "fix-clear", text: `Fix ${clear.length} clear error${clear.length === 1 ? "" : "s"}`, onclick: () => void this.applyMany(clear) }) : null,
       h("div", { class: "section" }, h("div", { class: "muted", text: "Tone" }), tone),
       h("div", { class: "section" }, h("div", { class: "muted", text: this.adapter.getSelection()?.start !== this.adapter.getSelection()?.end ? "Rewrite the selection" : "Rewrite this paragraph" }), goals, result),
     ];
@@ -306,7 +311,7 @@ export class FieldController {
         ...r.meaning.warnings.map((w) => h("div", { class: "warn", text: `⚠ ${w}` })),
         h("div", { class: "muted", text: `${source} · ${r.durationMs} ms` }),
         h("div", { class: "actions" },
-          r.unchanged ? null : h("button", { class: "btn primary", type: "button", "data-action": "replace", text: "Replace", onclick: () => this.#applyRewrite(target, r.rewritten, result) }),
+          r.unchanged ? null : h("button", { class: "btn primary", type: "button", "data-action": "replace", text: "Replace", onclick: () => void this.#applyRewrite(target, r.rewritten, result) }),
           h("button", { class: "btn", type: "button", "data-action": "discard", text: "Discard", onclick: () => result.replaceChildren() }),
         ),
       );
@@ -318,35 +323,41 @@ export class FieldController {
     }
   }
 
-  #applyRewrite(target: { range: TextRange; text: string }, rewritten: string, result: HTMLElement): void {
+  async #applyRewrite(target: { range: TextRange; text: string }, rewritten: string, result: HTMLElement): Promise<void> {
     if (this.adapter.getText().slice(target.range.start, target.range.end) !== target.text) {
       result.replaceChildren(h("div", { class: "warn", text: "The text changed since this rewrite was made. Run it again." }));
       return;
     }
-    const ok = this.adapter.replace(target.range, rewritten);
-    if (ok) this.adapter.setSelection({ start: target.range.start + rewritten.length, end: target.range.start + rewritten.length });
     this.#ui.closePopup();
+    const ok = await this.adapter.replace(target.range, rewritten);
+    if (ok) this.adapter.setSelection({ start: target.range.start + rewritten.length, end: target.range.start + rewritten.length });
     this.onInput();
+    if (!ok) this.#editFailed();
   }
 
-  /** "Fix clear errors": applies confident spelling/grammar/punctuation fixes, last first, each verified. */
-  applyMany(items: Placed[]): void {
+  /** "Fix clear errors": applies confident spelling/grammar/punctuation fixes, last first, each verified. Stops at the first edit that does not land. */
+  async applyMany(items: Placed[]): Promise<void> {
+    this.#ui.closePopup();
     // The person's caret/selection, mapped through every replacement. Back-to-front keeps earlier ranges valid.
     let sel = this.adapter.getSelection();
+    let failed = false;
     for (const p of [...items].sort((a, b) => b.range.start - a.range.start)) {
       const text = this.adapter.getText();
       if (text.slice(p.range.start, p.range.end) !== p.s.original) {
         metrics.stale++;
         continue;
       }
-      if (!this.adapter.replace(p.range, p.s.replacement!)) continue;
+      if (!(await this.adapter.replace(p.range, p.s.replacement!))) {
+        failed = true;
+        break;
+      }
       metrics.applied++;
       const delta = p.s.replacement!.length - (p.range.end - p.range.start);
       if (sel) sel = { start: mapOffset(sel.start, p.range, delta), end: mapOffset(sel.end, p.range, delta) };
     }
-    if (sel) this.adapter.setSelection(sel);
-    this.#ui.closePopup();
+    if (!failed && sel) this.adapter.setSelection(sel);
     this.onInput();
+    if (failed) this.#editFailed();
   }
 
   dispose(): void {
